@@ -59,10 +59,10 @@ type Settings struct {
 func DefaultSettings() Settings {
 	return Settings{
 		Stage1Concurrency:     80,
-		Stage1TimeoutSec:      6,
+		Stage1TimeoutSec:      8,
 		Stage1MaxBodyBytes:    262144,
-		Stage2Concurrency:     16,
-		Stage2TimeoutSec:      8,
+		Stage2Concurrency:     10,
+		Stage2TimeoutSec:      15,
 		EnableFFprobe:         true,
 		GraceFailures:         1,
 		MinKeepRatio:          0.25,

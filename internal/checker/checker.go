@@ -28,10 +28,30 @@ const defaultPlayerUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/5
 type Result struct {
 	Channel       m3u.Channel
 	Alive         bool
+	ProbeURL      string
 	Resolution    string
 	Codec         string
 	FailureReason string
 	FailureDetail string
+}
+
+type ffprobeCaps struct {
+	AllowedExtensions        bool
+	AllowedSegmentExtensions bool
+	ExtensionPicky           bool
+}
+
+func detectFFprobeCaps() ffprobeCaps {
+	out, err := exec.Command("ffprobe", "-v", "quiet", "-h", "demuxer=hls").Output()
+	if err != nil {
+		return ffprobeCaps{}
+	}
+	text := string(out)
+	return ffprobeCaps{
+		AllowedExtensions:        strings.Contains(text, "-allowed_extensions"),
+		AllowedSegmentExtensions: strings.Contains(text, "-allowed_segment_extensions"),
+		ExtensionPicky:           strings.Contains(text, "-extension_picky"),
+	}
 }
 
 // ValidateAll runs Stage 1 (concurrent HTTP + HLS resolution) followed by Stage 2 (bounded ffprobe).
@@ -64,6 +84,7 @@ func ValidateAll(ctx context.Context, channels []m3u.Channel, settings config.Se
 	if _, err := exec.LookPath("ffprobe"); err != nil {
 		return results
 	}
+	caps := detectFFprobeCaps()
 
 	// Stage 2: bounded ffprobe verification on Stage-1 survivors.
 	sem2 := make(chan struct{}, settings.Stage2Concurrency)
@@ -84,7 +105,7 @@ func ValidateAll(ctx context.Context, channels []m3u.Channel, settings config.Se
 				results[idx].FailureDetail = "job deadline exceeded before ffprobe"
 				return
 			}
-			stage2FFprobe(ctx, &results[idx], settings)
+			stage2FFprobe(ctx, &results[idx], settings, caps)
 		}(i)
 	}
 	wg2.Wait()
@@ -114,7 +135,8 @@ func stage1Check(ctx context.Context, client *http.Client, ch m3u.Channel, setti
 	}
 
 	if isHLSPlaylist(finalURL.String(), contentType, body) {
-		if err := verifyHLS(cctx, client, finalURL, body, ch.UserAgent, ch.Referrer, settings.Stage1MaxBodyBytes, 0); err != nil {
+		mediaURL, err := verifyHLS(cctx, client, finalURL, body, ch.UserAgent, ch.Referrer, settings.Stage1MaxBodyBytes, 0)
+		if err != nil {
 			reason, detail := classifyNetError(err)
 			if reason == "network_error" {
 				reason = "invalid_hls"
@@ -125,6 +147,7 @@ func stage1Check(ctx context.Context, client *http.Client, ch m3u.Channel, setti
 			return res
 		}
 		res.Alive = true
+		res.ProbeURL = mediaURL
 		return res
 	}
 
@@ -138,9 +161,9 @@ func stage1Check(ctx context.Context, client *http.Client, ch m3u.Channel, setti
 	return res
 }
 
-func verifyHLS(ctx context.Context, client *http.Client, baseURL *url.URL, manifest []byte, ua, ref string, maxBytes int64, depth int) error {
+func verifyHLS(ctx context.Context, client *http.Client, baseURL *url.URL, manifest []byte, ua, ref string, maxBytes int64, depth int) (string, error) {
 	if depth > 2 {
-		return fmt.Errorf("HLS playlist recursion limit exceeded")
+		return "", fmt.Errorf("HLS playlist recursion limit exceeded")
 	}
 
 	variants, segments := ParseHLSManifest(baseURL, manifest)
@@ -166,20 +189,20 @@ func verifyHLS(ctx context.Context, client *http.Client, baseURL *url.URL, manif
 				lastErr = fmt.Errorf("variant returned HTML")
 				continue
 			}
-			if err := verifyHLS(ctx, client, vFinalURL, vBody, ua, ref, maxBytes, depth+1); err == nil {
-				return nil
+			if resolvedMedia, err := verifyHLS(ctx, client, vFinalURL, vBody, ua, ref, maxBytes, depth+1); err == nil {
+				return resolvedMedia, nil
 			} else {
 				lastErr = err
 			}
 		}
 		if lastErr != nil {
-			return lastErr
+			return "", lastErr
 		}
-		return fmt.Errorf("no reachable HLS variant")
+		return "", fmt.Errorf("no reachable HLS variant")
 	}
 
 	if len(segments) == 0 {
-		return fmt.Errorf("HLS media playlist contains no segments")
+		return "", fmt.Errorf("HLS media playlist contains no segments")
 	}
 
 	// Probe the latest segment (or first segment) with a small byte-range GET.
@@ -189,18 +212,18 @@ func verifyHLS(ctx context.Context, client *http.Client, baseURL *url.URL, manif
 	}
 	segBody, _, segCT, segStatus, err := fetchSample(ctx, client, segURL, ua, ref, 16384, true)
 	if err != nil {
-		return fmt.Errorf("segment probe failed: %w", err)
+		return "", fmt.Errorf("segment probe failed: %w", err)
 	}
 	if segStatus < 200 || segStatus >= 300 {
-		return fmt.Errorf("segment HTTP %d", segStatus)
+		return "", fmt.Errorf("segment HTTP %d", segStatus)
 	}
 	if looksLikeHTML(segCT, segBody) {
-		return fmt.Errorf("segment returned HTML error page")
+		return "", fmt.Errorf("segment returned HTML error page")
 	}
 	if len(segBody) == 0 {
-		return fmt.Errorf("segment returned 0 bytes")
+		return "", fmt.Errorf("segment returned 0 bytes")
 	}
-	return nil
+	return baseURL.String(), nil
 }
 
 // ParseHLSManifest extracts resolved variant URLs (from master playlists) and media segment URLs.
@@ -305,7 +328,7 @@ type ffprobeOutput struct {
 	} `json:"streams"`
 }
 
-func stage2FFprobe(ctx context.Context, res *Result, settings config.Settings) {
+func stage2FFprobe(ctx context.Context, res *Result, settings config.Settings, caps ffprobeCaps) {
 	timeout := time.Duration(settings.Stage2TimeoutSec) * time.Second
 	fctx, cancel := context.WithTimeout(ctx, timeout+2*time.Second)
 	defer cancel()
@@ -315,7 +338,18 @@ func stage2FFprobe(ctx context.Context, res *Result, settings config.Settings) {
 		"-v", "quiet",
 		"-print_format", "json",
 		"-show_streams",
+		"-probesize", "1000000",
+		"-analyzeduration", "2000000",
 		"-rw_timeout", rwMicros,
+	}
+	if caps.AllowedExtensions {
+		args = append(args, "-allowed_extensions", "ALL")
+	}
+	if caps.AllowedSegmentExtensions {
+		args = append(args, "-allowed_segment_extensions", "ALL")
+	}
+	if caps.ExtensionPicky {
+		args = append(args, "-extension_picky", "0")
 	}
 
 	ua := res.Channel.UserAgent
@@ -329,13 +363,17 @@ func stage2FFprobe(ctx context.Context, res *Result, settings config.Settings) {
 		args = append(args, "-headers", "Referer: "+safeRef+"\r\n")
 	}
 
-	if _, err := security.ValidateExternalURL(res.Channel.URL); err != nil {
+	probeTarget := res.ProbeURL
+	if probeTarget == "" {
+		probeTarget = res.Channel.URL
+	}
+	if _, err := security.ValidateExternalURL(probeTarget); err != nil {
 		res.Alive = false
 		res.FailureReason = "invalid_url"
 		res.FailureDetail = err.Error()
 		return
 	}
-	args = append(args, "-i", res.Channel.URL)
+	args = append(args, "-i", probeTarget)
 
 	cmd := exec.Command("ffprobe", args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
