@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https:; connect-src 'self' https://api.github.com; object-src 'none'; base-uri 'self';" />
+  <meta name="referrer" content="no-referrer" />
+  <title>StreamSync — IPTV Playlist Dashboard</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand-wrap">
+        <div class="brand-row">
+          <span id="health-dot" class="dot dot-ok" aria-hidden="true"></span>
+          <h1>StreamSync</h1>
+          <span id="sanity-badge" class="badge badge-warn hidden">Fallback Active</span>
+        </div>
+        <p id="sync-meta" class="muted meta-line">Loading playlist status…</p>
+      </div>
+
+      <div class="header-actions">
+        <div class="url-pill">
+          <span id="playlist-url" class="mono muted url-text">playlist.m3u</span>
+          <button id="copy-url-btn" type="button" class="btn btn-accent">Copy M3U URL</button>
+        </div>
+        <button id="sync-now-btn" type="button" class="btn btn-secondary">Sync Now</button>
+        <button id="theme-toggle-btn" type="button" class="btn btn-secondary" aria-label="Toggle color theme">Light</button>
+      </div>
+    </header>
+
+    <section class="stats-grid" aria-label="Playlist summary">
+      <article class="stat-card">
+        <div class="stat-label">Working Channels</div>
+        <div class="stat-val-row">
+          <span id="stat-working" class="stat-val">—</span>
+          <span id="stat-rate" class="stat-sub ok-text"></span>
+        </div>
+      </article>
+      <article class="stat-card">
+        <div class="stat-label">Language Split</div>
+        <div id="stat-langs" class="stat-val stat-val-sm">—</div>
+      </article>
+      <article class="stat-card">
+        <div class="stat-label">Grace Window</div>
+        <div class="stat-val-row">
+          <span id="stat-grace" class="stat-val">—</span>
+          <span class="stat-sub warn-text">1 fail</span>
+        </div>
+      </article>
+      <article class="stat-card">
+        <div class="stat-label">Dropped / Blocked</div>
+        <div class="stat-val-row">
+          <span id="stat-failed" class="stat-val">—</span>
+          <span id="stat-geo" class="stat-sub muted"></span>
+        </div>
+      </article>
+    </section>
+
+    <nav class="tabs-bar" role="tablist" aria-label="Dashboard sections">
+      <button data-tab="channels" class="tab-btn active" type="button" role="tab" aria-selected="true">
+        Channels <span id="tab-count-channels" class="tab-count">0</span>
+      </button>
+      <button data-tab="diagnostics" class="tab-btn" type="button" role="tab" aria-selected="false">
+        Diagnostics <span id="tab-count-diagnostics" class="tab-count">0</span>
+      </button>
+      <button data-tab="sources" class="tab-btn" type="button" role="tab" aria-selected="false">
+        Manage Sources <span id="tab-count-sources" class="tab-count">0</span>
+      </button>
+    </nav>
+
+    <section id="tab-channels" class="tab-panel">
+      <div class="toolbar">
+        <input id="channel-search" class="input search-input" type="search" placeholder="Search channels, groups, or categories…" autocomplete="off" />
+        <div class="filter-group">
+          <div id="lang-pills" class="pill-group" role="group" aria-label="Language filter"></div>
+          <select id="category-filter" class="select" aria-label="Category filter">
+            <option value="All">All Categories</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="table-card">
+        <table class="editorial-table">
+          <thead>
+            <tr>
+              <th>Channel</th>
+              <th>Group</th>
+              <th>Stream</th>
+              <th class="align-right">Status</th>
+            </tr>
+          </thead>
+          <tbody id="channels-tbody"></tbody>
+        </table>
+      </div>
+
+      <div id="channels-more-wrap" class="more-wrap hidden">
+        <button id="show-all-channels-btn" type="button" class="btn btn-secondary">Show all channels</button>
+      </div>
+    </section>
+
+    <section id="tab-diagnostics" class="tab-panel hidden">
+      <div class="toolbar">
+        <p class="muted">Streams excluded from <span class="mono">playlist.m3u</span> during the latest verification pass.</p>
+        <div id="reason-pills" class="pill-group" role="group" aria-label="Failure reason filter"></div>
+      </div>
+
+      <div id="source-health-row" class="source-health-row"></div>
+
+      <div class="table-card">
+        <table class="editorial-table">
+          <thead>
+            <tr>
+              <th>Channel</th>
+              <th>Language</th>
+              <th>Failure Reason</th>
+              <th class="align-right">Fails</th>
+            </tr>
+          </thead>
+          <tbody id="diagnostics-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="tab-sources" class="tab-panel hidden">
+      <div class="card sync-card">
+        <div class="sync-card-info">
+          <div class="card-title">Direct GitHub Sync</div>
+          <p class="muted">
+            Store a repo-scoped Fine-Grained GitHub token in this browser only to save playlist edits directly and trigger a rebuild.
+            Public repos are visible to anyone—never add paid or private credentials.
+          </p>
+        </div>
+        <div class="sync-card-actions">
+          <span id="token-badge" class="badge">Read-only</span>
+          <button id="toggle-token-btn" type="button" class="btn btn-secondary">Connect Token</button>
+          <button id="clear-token-btn" type="button" class="btn btn-secondary hidden">Lock / Clear</button>
+        </div>
+      </div>
+
+      <div id="token-panel" class="card stack-sm hidden">
+        <div class="form-grid-3">
+          <input id="repo-slug-input" class="input mono" type="text" placeholder="owner/repo (auto-detected on GitHub Pages)" autocomplete="off" />
+          <input id="repo-branch-input" class="input mono" type="text" placeholder="main" value="main" autocomplete="off" />
+          <input id="pat-input" class="input mono" type="password" placeholder="github_pat_... (single-repo Contents + Actions)" autocomplete="off" />
+        </div>
+        <div class="row-end">
+          <button id="save-pat-btn" type="button" class="btn btn-accent">Unlock Editing</button>
+        </div>
+      </div>
+
+      <div class="section-head">
+        <h2>Configured Playlists</h2>
+        <span class="muted">Ordered by priority in final playlist.m3u</span>
+      </div>
+      <div id="sources-list" class="stack-sm"></div>
+
+      <form id="add-source-form" class="card stack-sm">
+        <div class="card-title">Add New Playlist Source</div>
+        <div class="form-grid-3">
+          <input id="new-label" class="input" type="text" required maxlength="40" placeholder="Language / Label (e.g. English)" />
+          <input id="new-url" class="input mono span-2" type="url" required placeholder="https://iptv-org.github.io/iptv/languages/eng.m3u" />
+        </div>
+        <input id="new-fallback-url" class="input mono" type="url" placeholder="Optional fallback URL (https://...)" />
+        <div class="form-footer">
+          <label class="checkbox-label">
+            <input id="new-exclude-not247" type="checkbox" checked />
+            Exclude [Not 24/7] streams
+          </label>
+          <div class="row-gap">
+            <button id="download-json-btn" type="button" class="btn btn-secondary">Download sources.json</button>
+            <button type="submit" class="btn btn-secondary">+ Add to List</button>
+            <button id="commit-sources-btn" type="button" class="btn btn-accent">Save &amp; Sync</button>
+          </div>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

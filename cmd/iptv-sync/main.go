@@ -1,0 +1,259 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/streamsync/iptv/internal/checker"
+	"github.com/streamsync/iptv/internal/config"
+	"github.com/streamsync/iptv/internal/m3u"
+	"github.com/streamsync/iptv/internal/source"
+	"github.com/streamsync/iptv/internal/state"
+)
+
+type StatusPayload struct {
+	UpdatedAt       time.Time                 `json:"updated_at"`
+	DurationMS      int64                     `json:"duration_ms"`
+	TotalCandidates int                       `json:"total_candidates"`
+	WorkingCount    int                       `json:"working_count"`
+	LiveCount       int                       `json:"live_count"`
+	GraceCount      int                       `json:"grace_count"`
+	FailedCount     int                       `json:"failed_count"`
+	GeoBlockedCount int                       `json:"geo_blocked_count"`
+	SanityWarning   string                    `json:"sanity_warning,omitempty"`
+	Sources         []source.ResolutionReport `json:"sources"`
+	LanguageCounts  map[string]int            `json:"language_counts"`
+	FailureCounts   map[string]int            `json:"failure_counts"`
+	Diagnostics     []DiagnosticItem          `json:"diagnostics"`
+}
+
+type DiagnosticItem struct {
+	Name      string `json:"name"`
+	Language  string `json:"language"`
+	Group     string `json:"group"`
+	Reason    string `json:"reason"`
+	Detail    string `json:"detail"`
+	FailCount int    `json:"fail_count"`
+}
+
+type PublicChannel struct {
+	Name       string `json:"name"`
+	Language   string `json:"language"`
+	Category   string `json:"category"`
+	Group      string `json:"group"`
+	Logo       string `json:"logo,omitempty"`
+	Resolution string `json:"resolution,omitempty"`
+	Codec      string `json:"codec,omitempty"`
+	Status     string `json:"status"`
+}
+
+func main() {
+	configDir := flag.String("config-dir", "config", "directory containing sources.json and settings.json")
+	customDir := flag.String("custom-dir", "custom", "directory for local:// playlists")
+	cacheDir := flag.String("cache-dir", "cache", "directory for cached source snapshots and state")
+	webDir := flag.String("web-dir", "web", "directory containing static web dashboard assets")
+	outDir := flag.String("out-dir", "dist", "output directory deployed to GitHub Pages")
+	stateFile := flag.String("state-file", "cache/state.json", "path to flap-protection state file")
+	skipFFprobe := flag.Bool("skip-ffprobe", false, "skip Stage 2 ffprobe verification")
+	force := flag.Bool("force", false, "override sanity gate and overwrite playlist.m3u")
+	flag.Parse()
+
+	started := time.Now()
+
+	sourcesCfg, err := config.LoadSources(filepath.Join(*configDir, "sources.json"))
+	if err != nil {
+		log.Fatalf("load sources.json: %v", err)
+	}
+	settings, err := config.LoadSettings(filepath.Join(*configDir, "settings.json"))
+	if err != nil {
+		log.Fatalf("load settings.json: %v", err)
+	}
+	if *skipFFprobe {
+		settings.EnableFFprobe = false
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(settings.JobTimeoutMinutes)*time.Minute)
+	defer cancel()
+
+	batches, resReports, err := source.ResolveAll(ctx, sourcesCfg, settings, *customDir, filepath.Join(*cacheDir, "sources"))
+	if err != nil {
+		log.Fatalf("resolve sources: %v", err)
+	}
+
+	candidates, parsedEPGs := m3u.NormalizeAndMerge(batches, sourcesCfg.BlocklistURL)
+	allEPGs := mergeStrings(sourcesCfg.EPGURLs, parsedEPGs)
+	log.Printf("resolved %d unique candidate channels across %d enabled sources", len(candidates), len(batches))
+
+	prevState, err := state.Load(*stateFile)
+	if err != nil {
+		log.Printf("warning: %v", err)
+	}
+
+	results := checker.ValidateAll(ctx, candidates, settings)
+	outcome, nextState := state.Reconcile(time.Now().UTC(), prevState, results, settings)
+
+	// Check previous published playlist count for sanity gate.
+	playlistPath := filepath.Join(*outDir, "playlist.m3u")
+	prevCount := countExistingChannels(playlistPath)
+
+	var sanityWarning string
+	if sanityErr := state.CheckSanity(len(outcome.Active), prevCount, settings.MinKeepRatio); sanityErr != nil && !*force {
+		if prevCount > 0 {
+			sanityWarning = sanityErr.Error() + " — keeping previous playlist.m3u"
+			log.Printf("WARNING: %s", sanityWarning)
+		} else {
+			log.Fatalf("%v", sanityErr)
+		}
+	} else {
+		m3uContent := m3u.FormatM3U(outcome.Active, allEPGs, settings.HeaderFormat)
+		if err := state.WriteFileAtomic(playlistPath, []byte(m3uContent)); err != nil {
+			log.Fatalf("write playlist.m3u: %v", err)
+		}
+	}
+
+	if err := state.Save(*stateFile, nextState); err != nil {
+		log.Printf("warning: save state: %v", err)
+	}
+
+	// Copy static web assets and sources.json into output directory.
+	if err := copyWebAssets(*webDir, *outDir); err != nil {
+		log.Fatalf("copy web assets: %v", err)
+	}
+	if rawSources, err := os.ReadFile(filepath.Join(*configDir, "sources.json")); err == nil {
+		if err := state.WriteFileAtomic(filepath.Join(*outDir, "config", "sources.json"), rawSources); err != nil {
+			log.Fatalf("copy sources.json to dist: %v", err)
+		}
+	}
+
+	// Build compact frontend JSON payloads.
+	pubChannels := make([]PublicChannel, 0, len(outcome.Active))
+	langCounts := make(map[string]int)
+	for _, ch := range outcome.Active {
+		langCounts[ch.Language]++
+		logo := ""
+		if strings.HasPrefix(strings.ToLower(ch.Logo), "https://") {
+			logo = ch.Logo
+		}
+		pubChannels = append(pubChannels, PublicChannel{
+			Name:       ch.Name,
+			Language:   ch.Language,
+			Category:   ch.Category,
+			Group:      ch.Group,
+			Logo:       logo,
+			Resolution: ch.Resolution,
+			Codec:      ch.Codec,
+			Status:     ch.Status,
+		})
+	}
+
+	failureCounts := make(map[string]int)
+	diags := make([]DiagnosticItem, 0, len(outcome.Failed))
+	for _, ch := range outcome.Failed {
+		reason := ch.FailureReason
+		if reason == "" {
+			reason = "unknown"
+		}
+		failureCounts[reason]++
+		diags = append(diags, DiagnosticItem{
+			Name:      ch.Name,
+			Language:  ch.Language,
+			Group:     ch.Group,
+			Reason:    reason,
+			Detail:    ch.FailureDetail,
+			FailCount: ch.FailCount,
+		})
+	}
+
+	status := StatusPayload{
+		UpdatedAt:       time.Now().UTC(),
+		DurationMS:      time.Since(started).Milliseconds(),
+		TotalCandidates: len(candidates),
+		WorkingCount:    len(outcome.Active),
+		LiveCount:       outcome.LiveCount,
+		GraceCount:      outcome.GraceCount,
+		FailedCount:     outcome.FailedCount,
+		GeoBlockedCount: failureCounts["geo_blocked"],
+		SanityWarning:   sanityWarning,
+		Sources:         resReports,
+		LanguageCounts:  langCounts,
+		FailureCounts:   failureCounts,
+		Diagnostics:     diags,
+	}
+
+	if plBytes, err := json.Marshal(pubChannels); err != nil {
+		log.Fatalf("marshal playlist.json: %v", err)
+	} else if err := state.WriteFileAtomic(filepath.Join(*outDir, "data", "playlist.json"), plBytes); err != nil {
+		log.Fatalf("write playlist.json: %v", err)
+	}
+
+	if stBytes, err := json.MarshalIndent(status, "", "  "); err != nil {
+		log.Fatalf("marshal status.json: %v", err)
+	} else if err := state.WriteFileAtomic(filepath.Join(*outDir, "data", "status.json"), stBytes); err != nil {
+		log.Fatalf("write status.json: %v", err)
+	}
+
+	log.Printf("done in %s: %d working (%d live, %d grace), %d failed (%d geo-blocked)",
+		time.Since(started).Round(time.Millisecond),
+		len(outcome.Active), outcome.LiveCount, outcome.GraceCount,
+		outcome.FailedCount, failureCounts["geo_blocked"])
+}
+
+func countExistingChannels(path string) int {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	pl, err := m3u.Parse(bytes.NewReader(data))
+	if err != nil {
+		return 0
+	}
+	return len(pl.Channels)
+}
+
+func copyWebAssets(webDir, outDir string) error {
+	entries, err := os.ReadDir(webDir)
+	if err != nil {
+		return fmt.Errorf("read web dir: %w", err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		data, err := os.ReadFile(filepath.Join(webDir, name))
+		if err != nil {
+			return err
+		}
+		if err := state.WriteFileAtomic(filepath.Join(outDir, name), data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func mergeStrings(a, b []string) []string {
+	seen := make(map[string]struct{}, len(a)+len(b))
+	var out []string
+	for _, list := range [][]string{a, b} {
+		for _, item := range list {
+			item = strings.TrimSpace(item)
+			if item == "" {
+				continue
+			}
+			if _, ok := seen[item]; ok {
+				continue
+			}
+			seen[item] = struct{}{}
+			out = append(out, item)
+		}
+	}
+	return out
+}

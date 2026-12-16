@@ -1,0 +1,14 @@
+{
+  "stage1_concurrency": 80,
+  "stage1_timeout_sec": 6,
+  "stage1_max_body_bytes": 262144,
+  "stage2_concurrency": 16,
+  "stage2_timeout_sec": 8,
+  "enable_ffprobe": true,
+  "grace_failures": 1,
+  "min_keep_ratio": 0.25,
+  "header_format": "extvlcopt",
+  "job_timeout_minutes": 18,
+  "source_fetch_timeout_sec": 20,
+  "source_max_bytes": 10485760
+}

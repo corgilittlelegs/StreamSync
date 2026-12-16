@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "epg_urls": [
+    "https://epg.kanya.io/us/guide.xml.gz"
+  ],
+  "blocklist_urls": [],
+  "sources": [
+    {
+      "id": "punjabi",
+      "label": "Punjabi",
+      "enabled": true,
+      "priority": 1,
+      "type": "m3u",
+      "urls": [
+        "https://iptv-org.github.io/iptv/languages/pan.m3u",
+        "https://raw.githubusercontent.com/iptv-org/iptv/gh-pages/languages/pan.m3u"
+      ],
+      "fallback_api": {
+        "language_code": "pan",
+        "channels_url": "https://iptv-org.github.io/api/channels.json",
+        "streams_url": "https://iptv-org.github.io/api/streams.json",
+        "feeds_url": "https://iptv-org.github.io/api/feeds.json",
+        "logos_url": "https://iptv-org.github.io/api/logos.json"
+      },
+      "exclude_tags": [
+        "[Not 24/7]"
+      ],
+      "category_map": {
+        "default": "General"
+      }
+    },
+    {
+      "id": "hindi",
+      "label": "Hindi",
+      "enabled": true,
+      "priority": 2,
+      "type": "m3u",
+      "urls": [
+        "https://iptv-org.github.io/iptv/languages/hin.m3u",
+        "https://raw.githubusercontent.com/iptv-org/iptv/gh-pages/languages/hin.m3u"
+      ],
+      "fallback_api": {
+        "language_code": "hin",
+        "channels_url": "https://iptv-org.github.io/api/channels.json",
+        "streams_url": "https://iptv-org.github.io/api/streams.json",
+        "feeds_url": "https://iptv-org.github.io/api/feeds.json",
+        "logos_url": "https://iptv-org.github.io/api/logos.json"
+      },
+      "exclude_tags": [
+        "[Not 24/7]"
+      ],
+      "category_map": {
+        "default": "General"
+      }
+    }
+  ]
+}
