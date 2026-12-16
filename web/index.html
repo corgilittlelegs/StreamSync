@@ -103,7 +103,13 @@
     <section id="tab-diagnostics" class="tab-panel hidden">
       <div class="toolbar">
         <p class="muted">Streams excluded from <span class="mono">playlist.m3u</span> during the latest verification pass.</p>
-        <div id="reason-pills" class="pill-group" role="group" aria-label="Failure reason filter"></div>
+        <div class="filter-group">
+          <div id="reason-pills" class="pill-group" role="group" aria-label="Failure reason filter"></div>
+          <div class="row-gap">
+            <button id="export-diag-csv-btn" type="button" class="btn btn-secondary">Export CSV</button>
+            <button id="export-diag-json-btn" type="button" class="btn btn-secondary">Export JSON</button>
+          </div>
+        </div>
       </div>
 
       <div id="source-health-row" class="source-health-row"></div>

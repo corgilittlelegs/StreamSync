@@ -301,6 +301,29 @@ function renderChannels() {
   }
 }
 
+function triggerDownload(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function csvCell(value) {
+  let str = String(value ?? "");
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
+}
+
+function getFilteredDiagnostics() {
+  const diags = appState.status?.diagnostics || [];
+  return diags.filter(d => appState.reason === "All" || d.reason === appState.reason);
+}
+
 function renderDiagnostics() {
   const st = appState.status;
   const diags = st?.diagnostics || [];
@@ -334,7 +357,7 @@ function renderDiagnostics() {
   const tbody = document.getElementById("diagnostics-tbody");
   tbody.replaceChildren();
 
-  const rows = diags.filter(d => appState.reason === "All" || d.reason === appState.reason);
+  const rows = getFilteredDiagnostics();
   if (!rows.length) {
     const tr = el("tr");
     const td = el("td", "empty-cell", "No failed streams in this filter.");
@@ -576,14 +599,38 @@ function bindEvents() {
 
   document.getElementById("download-json-btn").addEventListener("click", () => {
     if (!appState.sourcesCfg) return;
-    const blob = new Blob([JSON.stringify(appState.sourcesCfg, null, 2) + "\n"], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "sources.json";
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerDownload("sources.json", JSON.stringify(appState.sourcesCfg, null, 2) + "\n", "application/json");
     showToast("Downloaded sources.json");
+  });
+
+  document.getElementById("export-diag-csv-btn").addEventListener("click", () => {
+    const rows = getFilteredDiagnostics();
+    if (!rows.length) {
+      showToast("No diagnostics entries to export");
+      return;
+    }
+    const header = ["Channel", "Language", "Group", "Reason", "Detail", "Consecutive Fails"].map(csvCell).join(",");
+    const lines = rows.map(d =>
+      [d.name, d.language, d.group, d.reason, d.detail, d.fail_count].map(csvCell).join(",")
+    );
+    const stamp = (appState.status?.updated_at || new Date().toISOString()).slice(0, 10);
+    triggerDownload(`streamsync-diagnostics-${stamp}.csv`, [header, ...lines].join("\n") + "\n", "text/csv;charset=utf-8");
+    showToast(`Exported ${rows.length} diagnostics rows (CSV)`);
+  });
+
+  document.getElementById("export-diag-json-btn").addEventListener("click", () => {
+    if (!appState.status) {
+      showToast("No diagnostics data loaded");
+      return;
+    }
+    const payload = {
+      ...appState.status,
+      active_filter: appState.reason,
+      diagnostics: getFilteredDiagnostics(),
+    };
+    const stamp = (appState.status.updated_at || new Date().toISOString()).slice(0, 10);
+    triggerDownload(`streamsync-diagnostics-${stamp}.json`, JSON.stringify(payload, null, 2) + "\n", "application/json");
+    showToast("Exported diagnostics report (JSON)");
   });
 
   document.getElementById("commit-sources-btn").addEventListener("click", commitSourcesToGitHub);
