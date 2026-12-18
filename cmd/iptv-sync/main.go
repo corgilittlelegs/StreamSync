@@ -15,6 +15,7 @@ import (
 	"github.com/streamsync/iptv/internal/checker"
 	"github.com/streamsync/iptv/internal/config"
 	"github.com/streamsync/iptv/internal/m3u"
+	"github.com/streamsync/iptv/internal/security"
 	"github.com/streamsync/iptv/internal/source"
 	"github.com/streamsync/iptv/internal/state"
 )
@@ -45,14 +46,18 @@ type DiagnosticItem struct {
 }
 
 type PublicChannel struct {
-	Name       string `json:"name"`
-	Language   string `json:"language"`
-	Category   string `json:"category"`
-	Group      string `json:"group"`
-	Logo       string `json:"logo,omitempty"`
-	Resolution string `json:"resolution,omitempty"`
-	Codec      string `json:"codec,omitempty"`
-	Status     string `json:"status"`
+	Name          string `json:"name"`
+	Language      string `json:"language"`
+	Category      string `json:"category"`
+	Group         string `json:"group"`
+	URL           string `json:"url,omitempty"`
+	Logo          string `json:"logo,omitempty"`
+	Resolution    string `json:"resolution,omitempty"`
+	Codec         string `json:"codec,omitempty"`
+	Status        string `json:"status"`
+	FailCount     int    `json:"fail_count,omitempty"`
+	FailureReason string `json:"failure_reason,omitempty"`
+	FailureDetail string `json:"failure_detail,omitempty"`
 }
 
 func main() {
@@ -142,15 +147,23 @@ func main() {
 		if strings.HasPrefix(strings.ToLower(ch.Logo), "https://") {
 			logo = ch.Logo
 		}
+		safeURL := ""
+		if _, err := security.ValidateExternalURL(ch.URL); err == nil {
+			safeURL = ch.URL
+		}
 		pubChannels = append(pubChannels, PublicChannel{
-			Name:       ch.Name,
-			Language:   ch.Language,
-			Category:   ch.Category,
-			Group:      ch.Group,
-			Logo:       logo,
-			Resolution: ch.Resolution,
-			Codec:      ch.Codec,
-			Status:     ch.Status,
+			Name:          ch.Name,
+			Language:      ch.Language,
+			Category:      ch.Category,
+			Group:         ch.Group,
+			URL:           safeURL,
+			Logo:          logo,
+			Resolution:    ch.Resolution,
+			Codec:         ch.Codec,
+			Status:        ch.Status,
+			FailCount:     ch.FailCount,
+			FailureReason: ch.FailureReason,
+			FailureDetail: ch.FailureDetail,
 		})
 	}
 

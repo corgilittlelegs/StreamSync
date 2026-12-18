@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -9,180 +9,214 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <main class="shell">
+  <div class="page-wrap">
     <header class="topbar">
-      <div class="brand-wrap">
+      <div class="brand-area">
         <div class="brand-row">
-          <span id="health-dot" class="dot dot-ok" aria-hidden="true"></span>
+          <span id="health-dot" class="dot dot-healthy" aria-hidden="true"></span>
           <h1>StreamSync</h1>
-          <span id="sanity-badge" class="badge badge-warn hidden">Fallback Active</span>
+          <span id="sanity-badge" class="pill pill-grace hidden">Fallback Active</span>
         </div>
-        <p id="sync-meta" class="muted meta-line">Loading playlist status…</p>
+        <p id="sync-meta" class="meta-line tabular">Loading playlist status…</p>
       </div>
 
-      <div class="header-actions">
-        <div class="url-pill">
-          <span id="playlist-url" class="mono muted url-text">playlist.m3u</span>
-          <button id="copy-url-btn" type="button" class="btn btn-accent">Copy M3U URL</button>
+      <div class="url-area">
+        <div class="url-bar">
+          <div class="url-inner">
+            <svg class="icon-sm icon-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+            </svg>
+            <span id="playlist-url" class="mono url-text">playlist.m3u</span>
+          </div>
+          <button id="copy-url-btn" type="button" class="btn btn-primary">Copy M3U</button>
         </div>
-        <button id="sync-now-btn" type="button" class="btn btn-secondary">Sync Now</button>
-        <button id="theme-toggle-btn" type="button" class="btn btn-secondary" aria-label="Toggle color theme">Light</button>
+      </div>
+
+      <div class="actions-area">
+        <button id="sync-now-btn" type="button" class="icon-btn" title="Sync now" aria-label="Trigger sync now">
+          <svg id="sync-icon" class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+            <polyline points="21 3 21 9 15 9"/>
+          </svg>
+        </button>
+        <button id="theme-toggle-btn" type="button" class="icon-btn" title="Toggle theme" aria-label="Toggle dark or light theme">
+          <svg id="theme-icon-moon" class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+          <svg id="theme-icon-sun" class="icon-md hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="12" cy="12" r="5"/>
+            <line x1="12" y1="1" x2="12" y2="3"/>
+            <line x1="12" y1="21" x2="12" y2="23"/>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/>
+            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
+            <line x1="1" y1="12" x2="3" y2="12"/>
+            <line x1="21" y1="12" x2="23" y2="12"/>
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/>
+            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+          </svg>
+        </button>
       </div>
     </header>
 
-    <section class="stats-grid" aria-label="Playlist summary">
-      <article class="stat-card">
-        <div class="stat-label">Working Channels</div>
-        <div class="stat-val-row">
-          <span id="stat-working" class="stat-val">—</span>
-          <span id="stat-rate" class="stat-sub ok-text"></span>
+    <main class="main-stack">
+      <!-- Unified Health Overview Card -->
+      <section class="card health-card" aria-label="Playlist health overview">
+        <div class="health-layout">
+          <div class="health-hero-col">
+            <div>
+              <div class="eyebrow">Working Channels</div>
+              <div class="hero-row">
+                <span id="stat-working" class="hero-num tabular">—</span>
+                <span id="stat-rate" class="pill pill-healthy tabular">—</span>
+              </div>
+            </div>
+
+            <div class="bar-wrap">
+              <div class="health-bar" role="img" aria-label="Channel status breakdown">
+                <div id="bar-live" class="bar-seg seg-healthy"></div>
+                <div id="bar-grace" class="bar-seg seg-grace"></div>
+                <div id="bar-dropped" class="bar-seg seg-dropped"></div>
+              </div>
+              <div class="bar-legend tabular">
+                <span class="legend-item"><span class="dot-sm dot-healthy"></span><span id="legend-live">Live 0</span></span>
+                <span class="legend-item"><span class="dot-sm dot-grace"></span><span id="legend-grace">Grace 0</span></span>
+                <span class="legend-item"><span class="dot-sm dot-dropped"></span><span id="legend-dropped">Dropped 0</span></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="health-footer">
+            <div class="footer-cell">
+              <div class="footer-label">Languages</div>
+              <div id="stat-langs" class="lang-stack tabular">—</div>
+            </div>
+            <div class="footer-cell">
+              <div class="footer-label">Grace Window</div>
+              <div class="footer-val-row">
+                <span id="stat-grace" class="footer-num tabular">—</span>
+                <span class="pill pill-grace">1 fail</span>
+              </div>
+            </div>
+            <div class="footer-cell">
+              <div class="footer-label">Dropped</div>
+              <div class="footer-val-row">
+                <span id="stat-failed" class="footer-num tabular">—</span>
+                <span id="stat-geo" class="pill pill-dropped tabular">0 geo</span>
+              </div>
+            </div>
+          </div>
         </div>
-      </article>
-      <article class="stat-card">
-        <div class="stat-label">Language Split</div>
-        <div id="stat-langs" class="stat-val stat-val-sm">—</div>
-      </article>
-      <article class="stat-card">
-        <div class="stat-label">Grace Window</div>
-        <div class="stat-val-row">
-          <span id="stat-grace" class="stat-val">—</span>
-          <span class="stat-sub warn-text">1 fail</span>
+      </section>
+
+      <!-- Segmented Tab Control -->
+      <nav class="seg-tabs" role="tablist" aria-label="Dashboard sections">
+        <button data-tab="channels" class="seg-tab active" type="button" role="tab" aria-selected="true">
+          Channels <span id="tab-count-channels" class="tab-num tabular">0</span>
+        </button>
+        <button data-tab="diagnostics" class="seg-tab" type="button" role="tab" aria-selected="false">
+          Diagnostics <span id="tab-count-diagnostics" class="tab-num tabular">0</span>
+        </button>
+        <button data-tab="sources" class="seg-tab" type="button" role="tab" aria-selected="false">
+          Sources <span id="tab-count-sources" class="tab-num tabular">0</span>
+        </button>
+      </nav>
+
+      <!-- Channels Tab -->
+      <section id="tab-channels" class="tab-panel">
+        <div class="toolbar">
+          <div class="search-wrap">
+            <svg class="icon-sm search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <input id="channel-search" class="input search-input" type="search" placeholder="Search channels or groups…" autocomplete="off" />
+          </div>
+
+          <div class="filter-controls">
+            <div id="lang-pills" class="chip-track" role="group" aria-label="Language filter"></div>
+            <select id="category-filter" class="select" aria-label="Category filter">
+              <option value="All">All Categories</option>
+            </select>
+          </div>
         </div>
-      </article>
-      <article class="stat-card">
-        <div class="stat-label">Dropped / Blocked</div>
-        <div class="stat-val-row">
-          <span id="stat-failed" class="stat-val">—</span>
-          <span id="stat-geo" class="stat-sub muted"></span>
+
+        <div id="channels-grid" class="channels-grid"></div>
+
+        <div id="channels-more-wrap" class="more-wrap hidden">
+          <button id="show-all-channels-btn" type="button" class="btn btn-secondary">Show all channels</button>
         </div>
-      </article>
-    </section>
+      </section>
 
-    <nav class="tabs-bar" role="tablist" aria-label="Dashboard sections">
-      <button data-tab="channels" class="tab-btn active" type="button" role="tab" aria-selected="true">
-        Channels <span id="tab-count-channels" class="tab-count">0</span>
-      </button>
-      <button data-tab="diagnostics" class="tab-btn" type="button" role="tab" aria-selected="false">
-        Diagnostics <span id="tab-count-diagnostics" class="tab-count">0</span>
-      </button>
-      <button data-tab="sources" class="tab-btn" type="button" role="tab" aria-selected="false">
-        Manage Sources <span id="tab-count-sources" class="tab-count">0</span>
-      </button>
-    </nav>
-
-    <section id="tab-channels" class="tab-panel">
-      <div class="toolbar">
-        <input id="channel-search" class="input search-input" type="search" placeholder="Search channels, groups, or categories…" autocomplete="off" />
-        <div class="filter-group">
-          <div id="lang-pills" class="pill-group" role="group" aria-label="Language filter"></div>
-          <select id="category-filter" class="select" aria-label="Category filter">
-            <option value="All">All Categories</option>
-          </select>
-        </div>
-      </div>
-
-      <div class="table-card">
-        <table class="editorial-table">
-          <thead>
-            <tr>
-              <th>Channel</th>
-              <th>Group</th>
-              <th>Stream</th>
-              <th class="align-right">Status</th>
-            </tr>
-          </thead>
-          <tbody id="channels-tbody"></tbody>
-        </table>
-      </div>
-
-      <div id="channels-more-wrap" class="more-wrap hidden">
-        <button id="show-all-channels-btn" type="button" class="btn btn-secondary">Show all channels</button>
-      </div>
-    </section>
-
-    <section id="tab-diagnostics" class="tab-panel hidden">
-      <div class="toolbar">
-        <p class="muted">Streams excluded from <span class="mono">playlist.m3u</span> during the latest verification pass.</p>
-        <div class="filter-group">
-          <div id="reason-pills" class="pill-group" role="group" aria-label="Failure reason filter"></div>
+      <!-- Diagnostics Tab -->
+      <section id="tab-diagnostics" class="tab-panel hidden">
+        <div class="diag-toolbar">
+          <p class="subcopy">Grouped by status so you can separate broken URLs from regional geo-blocks.</p>
           <div class="row-gap">
             <button id="export-diag-csv-btn" type="button" class="btn btn-secondary">Export CSV</button>
             <button id="export-diag-json-btn" type="button" class="btn btn-secondary">Export JSON</button>
           </div>
         </div>
-      </div>
 
-      <div id="source-health-row" class="source-health-row"></div>
+        <div id="source-health-row" class="source-health-row"></div>
+        <div id="diag-groups" class="stack-sm"></div>
+      </section>
 
-      <div class="table-card">
-        <table class="editorial-table">
-          <thead>
-            <tr>
-              <th>Channel</th>
-              <th>Language</th>
-              <th>Failure Reason</th>
-              <th class="align-right">Fails</th>
-            </tr>
-          </thead>
-          <tbody id="diagnostics-tbody"></tbody>
-        </table>
-      </div>
-    </section>
-
-    <section id="tab-sources" class="tab-panel hidden">
-      <div class="card sync-card">
-        <div class="sync-card-info">
-          <div class="card-title">Direct GitHub Sync</div>
-          <p class="muted">
-            Store a repo-scoped Fine-Grained GitHub token in this browser only to save playlist edits directly and trigger a rebuild.
-            Public repos are visible to anyone—never add paid or private credentials.
-          </p>
-        </div>
-        <div class="sync-card-actions">
-          <span id="token-badge" class="badge">Read-only</span>
-          <button id="toggle-token-btn" type="button" class="btn btn-secondary">Connect Token</button>
-          <button id="clear-token-btn" type="button" class="btn btn-secondary hidden">Lock / Clear</button>
-        </div>
-      </div>
-
-      <div id="token-panel" class="card stack-sm hidden">
-        <div class="form-grid-3">
-          <input id="repo-slug-input" class="input mono" type="text" placeholder="owner/repo (auto-detected on GitHub Pages)" autocomplete="off" />
-          <input id="repo-branch-input" class="input mono" type="text" placeholder="main" value="main" autocomplete="off" />
-          <input id="pat-input" class="input mono" type="password" placeholder="github_pat_... (single-repo Contents + Actions)" autocomplete="off" />
-        </div>
-        <div class="row-end">
-          <button id="save-pat-btn" type="button" class="btn btn-accent">Unlock Editing</button>
-        </div>
-      </div>
-
-      <div class="section-head">
-        <h2>Configured Playlists</h2>
-        <span class="muted">Ordered by priority in final playlist.m3u</span>
-      </div>
-      <div id="sources-list" class="stack-sm"></div>
-
-      <form id="add-source-form" class="card stack-sm">
-        <div class="card-title">Add New Playlist Source</div>
-        <div class="form-grid-3">
-          <input id="new-label" class="input" type="text" required maxlength="40" placeholder="Language / Label (e.g. English)" />
-          <input id="new-url" class="input mono span-2" type="url" required placeholder="https://iptv-org.github.io/iptv/languages/eng.m3u" />
-        </div>
-        <input id="new-fallback-url" class="input mono" type="url" placeholder="Optional fallback URL (https://...)" />
-        <div class="form-footer">
-          <label class="checkbox-label">
-            <input id="new-exclude-not247" type="checkbox" checked />
-            Exclude [Not 24/7] streams
-          </label>
+      <!-- Manage Sources Tab -->
+      <section id="tab-sources" class="tab-panel hidden">
+        <div class="card sync-card">
+          <div class="sync-card-info">
+            <div class="card-title">Direct GitHub Sync</div>
+            <p class="subcopy">
+              Store a repo-scoped Fine-Grained GitHub token in this browser only to save playlist edits directly and trigger a rebuild.
+              Public repos are visible to anyone—never add paid or private credentials.
+            </p>
+          </div>
           <div class="row-gap">
-            <button id="download-json-btn" type="button" class="btn btn-secondary">Download sources.json</button>
-            <button type="submit" class="btn btn-secondary">+ Add to List</button>
-            <button id="commit-sources-btn" type="button" class="btn btn-accent">Save &amp; Sync</button>
+            <span id="token-badge" class="pill pill-dropped">Read-only</span>
+            <button id="toggle-token-btn" type="button" class="btn btn-secondary">Connect Token</button>
+            <button id="clear-token-btn" type="button" class="btn btn-secondary hidden">Lock / Clear</button>
           </div>
         </div>
-      </form>
-    </section>
-  </main>
+
+        <div id="token-panel" class="card stack-sm hidden">
+          <div class="form-grid-3">
+            <input id="repo-slug-input" class="input mono" type="text" placeholder="owner/repo (auto-detected on GitHub Pages)" autocomplete="off" />
+            <input id="repo-branch-input" class="input mono" type="text" placeholder="main" value="main" autocomplete="off" />
+            <input id="pat-input" class="input mono" type="password" placeholder="github_pat_... (single-repo Contents + Actions)" autocomplete="off" />
+          </div>
+          <div class="row-end">
+            <button id="save-pat-btn" type="button" class="btn btn-primary">Unlock Editing</button>
+          </div>
+        </div>
+
+        <div class="section-head">
+          <h2>Configured Playlists</h2>
+          <span class="subcopy">Priority sets grouping order in playlist.m3u</span>
+        </div>
+        <div id="sources-list" class="stack-sm"></div>
+
+        <form id="add-source-form" class="card stack-sm">
+          <div class="card-title">Add New Playlist Source</div>
+          <div class="form-grid-3">
+            <input id="new-label" class="input" type="text" required maxlength="40" placeholder="Language / Label (e.g. English)" />
+            <input id="new-url" class="input mono span-2" type="url" required placeholder="https://iptv-org.github.io/iptv/languages/eng.m3u" />
+          </div>
+          <input id="new-fallback-url" class="input mono" type="url" placeholder="Optional fallback URL (https://...)" />
+          <div class="form-footer">
+            <label class="checkbox-label">
+              <input id="new-exclude-not247" type="checkbox" checked />
+              Exclude [Not 24/7] streams
+            </label>
+            <div class="row-gap">
+              <button id="download-json-btn" type="button" class="btn btn-secondary">Download sources.json</button>
+              <button type="submit" class="btn btn-secondary">+ Add to List</button>
+              <button id="commit-sources-btn" type="button" class="btn btn-primary">Save &amp; Sync</button>
+            </div>
+          </div>
+        </form>
+      </section>
+    </main>
+  </div>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   <script type="module" src="app.js"></script>

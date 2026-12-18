@@ -2,19 +2,21 @@ const STORAGE_THEME = "streamsync_theme";
 const STORAGE_PAT = "streamsync_pat";
 const STORAGE_REPO = "streamsync_repo";
 const STORAGE_BRANCH = "streamsync_branch";
-const PAGE_RENDER_CAP = 250;
+const PAGE_RENDER_CAP = 180;
+const SVG_NS = "http://www.w3.org/2000/svg";
 
 const appState = {
   channels: [],
   status: null,
   sourcesCfg: null,
-  sourcesDirty: false,
   tab: "channels",
   search: "",
   lang: "All",
   category: "All",
-  reason: "All",
   showAll: false,
+  expandedKey: null,
+  diagOpen: { dead: true, geo: false, grace: false },
+  syncing: false,
 };
 
 function el(tag, className, text) {
@@ -24,10 +26,32 @@ function el(tag, className, text) {
   return node;
 }
 
-function isSafeHTTPS(url) {
+function createChevronSVG() {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", "chevron");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("aria-hidden", "true");
+  const poly = document.createElementNS(SVG_NS, "polyline");
+  poly.setAttribute("points", "9 18 15 12 9 6");
+  svg.appendChild(poly);
+  return svg;
+}
+
+function isSafeHTTPS(raw) {
   try {
-    const u = new URL(url);
-    return u.protocol === "https:";
+    return new URL(raw).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function isSafeHTTPorHTTPS(raw) {
+  try {
+    const u = new URL(raw);
+    return (u.protocol === "https:" || u.protocol === "http:") && Boolean(u.hostname);
   } catch {
     return false;
   }
@@ -39,12 +63,7 @@ function isAllowedSourceURL(raw) {
   if (trimmed.toLowerCase().startsWith("local://")) {
     return !trimmed.includes("..") && trimmed.length > 8;
   }
-  try {
-    const u = new URL(trimmed);
-    return (u.protocol === "https:" || u.protocol === "http:") && Boolean(u.hostname);
-  } catch {
-    return false;
-  }
+  return isSafeHTTPorHTTPS(trimmed);
 }
 
 function initials(name) {
@@ -66,26 +85,27 @@ function showToast(msg) {
   toast.textContent = msg;
   toast.classList.remove("hidden");
   clearTimeout(showToast._timer);
-  showToast._timer = setTimeout(() => toast.classList.add("hidden"), 2600);
+  showToast._timer = setTimeout(() => toast.classList.add("hidden"), 2500);
 }
 
 function initTheme() {
   const saved = localStorage.getItem(STORAGE_THEME);
-  const preferred = saved || (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+  const preferred = saved || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   applyTheme(preferred);
 
   document.getElementById("theme-toggle-btn").addEventListener("click", () => {
-    const current = document.documentElement.getAttribute("data-theme") || "dark";
-    const next = current === "dark" ? "light" : "dark";
+    const current = document.documentElement.getAttribute("data-theme") || "light";
+    const next = current === "light" ? "dark" : "light";
     localStorage.setItem(STORAGE_THEME, next);
     applyTheme(next);
   });
 }
 
 function applyTheme(theme) {
-  const safeTheme = theme === "light" ? "light" : "dark";
-  document.documentElement.setAttribute("data-theme", safeTheme);
-  document.getElementById("theme-toggle-btn").textContent = safeTheme === "dark" ? "Light" : "Dark";
+  const safe = theme === "dark" ? "dark" : "light";
+  document.documentElement.setAttribute("data-theme", safe);
+  document.getElementById("theme-icon-moon").classList.toggle("hidden", safe === "dark");
+  document.getElementById("theme-icon-sun").classList.toggle("hidden", safe === "light");
 }
 
 function detectRepoSlug() {
@@ -115,7 +135,7 @@ function updateTokenUI() {
   const commitBtn = document.getElementById("commit-sources-btn");
 
   badge.textContent = unlocked ? "Unlocked (this browser)" : "Read-only";
-  badge.className = unlocked ? "badge badge-ok" : "badge";
+  badge.className = unlocked ? "pill pill-healthy" : "pill pill-dropped";
   clearBtn.classList.toggle("hidden", !unlocked);
   commitBtn.disabled = !unlocked;
 }
@@ -138,7 +158,7 @@ async function loadData() {
   }
 
   renderHeader();
-  renderStats();
+  renderHealthCard();
   renderFilterOptions();
   renderChannels();
   renderDiagnostics();
@@ -146,8 +166,7 @@ async function loadData() {
 }
 
 function renderHeader() {
-  const urlEl = document.getElementById("playlist-url");
-  urlEl.textContent = getPlaylistPublicURL();
+  document.getElementById("playlist-url").textContent = getPlaylistPublicURL();
 
   const st = appState.status;
   const metaEl = document.getElementById("sync-meta");
@@ -155,40 +174,64 @@ function renderHeader() {
   const dotEl = document.getElementById("health-dot");
 
   if (!st) {
-    metaEl.textContent = "Run iptv-sync to generate playlist diagnostics.";
+    metaEl.textContent = "Run iptv-sync to generate playlist data.";
     return;
   }
 
-  const langs = Object.keys(st.language_counts || {}).join(" & ") || "Configured sources";
-  metaEl.textContent = `Last verified ${formatRelative(st.updated_at)} · Checked ${st.total_candidates} streams in ${(st.duration_ms / 1000).toFixed(1)}s · ${langs}`;
+  if (!appState.syncing) {
+    metaEl.textContent = `Verified ${formatRelative(st.updated_at)} · ${st.total_candidates} streams · ${(st.duration_ms / 1000).toFixed(1)}s`;
+  }
 
   if (st.sanity_warning) {
     sanityEl.classList.remove("hidden");
     sanityEl.title = st.sanity_warning;
-    dotEl.className = "dot dot-warn";
+    dotEl.className = "dot dot-grace";
   } else {
     sanityEl.classList.add("hidden");
-    dotEl.className = "dot dot-ok";
+    dotEl.className = "dot dot-healthy";
   }
 
+  const graceItems = appState.channels.filter(c => c.status === "grace");
   document.getElementById("tab-count-channels").textContent = String(appState.channels.length);
-  document.getElementById("tab-count-diagnostics").textContent = String((st.diagnostics || []).length);
+  document.getElementById("tab-count-diagnostics").textContent = String((st.diagnostics || []).length + graceItems.length);
   document.getElementById("tab-count-sources").textContent = String((appState.sourcesCfg?.sources || []).length);
 }
 
-function renderStats() {
+function renderHealthCard() {
   const st = appState.status;
   if (!st) return;
 
-  document.getElementById("stat-working").textContent = String(st.working_count);
+  const total = Math.max(1, st.total_candidates || 0);
   const pct = st.total_candidates > 0 ? Math.round((st.working_count / st.total_candidates) * 100) : 0;
+  document.getElementById("stat-working").textContent = String(st.working_count);
   document.getElementById("stat-rate").textContent = `${pct}%`;
 
-  const langParts = Object.entries(st.language_counts || {}).map(([k, v]) => `${k}: ${v}`);
-  document.getElementById("stat-langs").textContent = langParts.length ? langParts.join(" · ") : "—";
+  const livePct = (st.live_count / total) * 100;
+  const gracePct = (st.grace_count / total) * 100;
+  const dropPct = Math.max(0, 100 - livePct - gracePct);
+
+  document.getElementById("bar-live").style.width = `${livePct.toFixed(2)}%`;
+  document.getElementById("bar-grace").style.width = `${gracePct.toFixed(2)}%`;
+  document.getElementById("bar-dropped").style.width = `${dropPct.toFixed(2)}%`;
+
+  document.getElementById("legend-live").textContent = `Live ${st.live_count}`;
+  document.getElementById("legend-grace").textContent = `Grace ${st.grace_count}`;
+  document.getElementById("legend-dropped").textContent = `Dropped ${st.failed_count}`;
+
+  const langBox = document.getElementById("stat-langs");
+  langBox.replaceChildren();
+  const langEntries = Object.entries(st.language_counts || {});
+  if (!langEntries.length) {
+    langBox.textContent = "—";
+  } else {
+    langEntries.forEach(([lang, count]) => {
+      langBox.appendChild(el("div", "", `${lang}: ${count}`));
+    });
+  }
+
   document.getElementById("stat-grace").textContent = String(st.grace_count);
   document.getElementById("stat-failed").textContent = String(st.failed_count);
-  document.getElementById("stat-geo").textContent = st.geo_blocked_count > 0 ? `${st.geo_blocked_count} geo` : "0 geo";
+  document.getElementById("stat-geo").textContent = `${st.geo_blocked_count || 0} geo`;
 }
 
 function renderFilterOptions() {
@@ -197,7 +240,7 @@ function renderFilterOptions() {
   pillsWrap.replaceChildren();
 
   langs.forEach(lang => {
-    const btn = el("button", `pill-btn${appState.lang === lang ? " active" : ""}`, lang);
+    const btn = el("button", `chip-btn${appState.lang === lang ? " active" : ""}`, lang);
     btn.type = "button";
     btn.addEventListener("click", () => {
       appState.lang = lang;
@@ -225,6 +268,10 @@ function renderFilterOptions() {
   appState.category = sel.value;
 }
 
+function channelKey(ch, idx) {
+  return `${ch.language}:${ch.name}:${ch.url || idx}`;
+}
+
 function renderChannels() {
   const q = appState.search.trim().toLowerCase();
   const filtered = appState.channels.filter(c => {
@@ -234,17 +281,16 @@ function renderChannels() {
     return true;
   });
 
-  const tbody = document.getElementById("channels-tbody");
-  tbody.replaceChildren();
+  const grid = document.getElementById("channels-grid");
+  grid.replaceChildren();
 
   const moreWrap = document.getElementById("channels-more-wrap");
   if (!filtered.length) {
     moreWrap.classList.add("hidden");
-    const tr = el("tr");
-    const td = el("td", "empty-cell", "No matching channels.");
-    td.colSpan = 4;
-    tr.appendChild(td);
-    tbody.appendChild(tr);
+    const empty = el("div", "card subcopy", "No matching channels.");
+    empty.style.gridColumn = "1 / -1";
+    empty.style.textAlign = "center";
+    grid.appendChild(empty);
     return;
   }
 
@@ -253,12 +299,21 @@ function renderChannels() {
 
   for (let i = 0; i < limit; i++) {
     const ch = filtered[i];
-    const tr = el("tr");
+    const key = channelKey(ch, i);
+    const isOpen = appState.expandedKey === key;
 
-    // Channel cell with lazy HTTPS logo + initials fallback.
-    const tdName = el("td");
-    const cellWrap = el("div", "ch-cell");
-    const avatar = el("span", "ch-avatar");
+    const card = el("article", `ch-card${isOpen ? " is-open" : ""}`);
+
+    const summary = el("button", "ch-summary");
+    summary.type = "button";
+    summary.setAttribute("aria-expanded", String(isOpen));
+    summary.addEventListener("click", () => {
+      appState.expandedKey = isOpen ? null : key;
+      renderChannels();
+    });
+
+    const left = el("div", "ch-left");
+    const avatar = el("span", "ch-logo");
     if (ch.logo && isSafeHTTPS(ch.logo)) {
       const img = document.createElement("img");
       img.src = ch.logo;
@@ -273,26 +328,34 @@ function renderChannels() {
     } else {
       avatar.textContent = initials(ch.name);
     }
-    const nameSpan = el("span", "ch-name", ch.name);
-    cellWrap.append(avatar, nameSpan);
-    tdName.appendChild(cellWrap);
 
-    const tdGroup = el("td", "muted", ch.group);
-    const streamLabel = [ch.resolution, ch.codec].filter(Boolean).join(" · ") || "Verified";
-    const tdStream = el("td", "mono muted", streamLabel);
+    const meta = el("div", "ch-meta");
+    const titleRow = el("div", "ch-title-row");
+    titleRow.appendChild(el("span", "ch-title", ch.name));
+    if (ch.resolution) {
+      titleRow.appendChild(el("span", "res-pill mono", ch.resolution));
+    }
+    meta.appendChild(titleRow);
+    meta.appendChild(el("div", "ch-sub", `${ch.language} · ${ch.category}`));
 
-    const tdStatus = el("td", "align-right");
-    const statusWrap = el("span", "status-pill");
-    const dot = el("span", `dot ${ch.status === "grace" ? "dot-warn" : "dot-ok"}`);
-    const stText = el("span", "", ch.status === "grace" ? "Grace" : "Live");
-    statusWrap.append(dot, stText);
-    tdStatus.appendChild(statusWrap);
+    left.append(avatar, meta);
 
-    tr.append(tdName, tdGroup, tdStream, tdStatus);
-    frag.appendChild(tr);
+    const right = el("div", "ch-right");
+    const dot = el("span", `dot ${ch.status === "grace" ? "dot-grace" : "dot-healthy"}`);
+    dot.title = ch.status === "grace" ? "Grace window" : "Live";
+    right.append(dot, createChevronSVG());
+
+    summary.append(left, right);
+    card.appendChild(summary);
+
+    if (isOpen) {
+      card.appendChild(buildChannelDrawer(ch));
+    }
+
+    frag.appendChild(card);
   }
 
-  tbody.appendChild(frag);
+  grid.appendChild(frag);
   if (filtered.length > limit) {
     moreWrap.classList.remove("hidden");
     document.getElementById("show-all-channels-btn").textContent = `Show all ${filtered.length} channels`;
@@ -301,27 +364,67 @@ function renderChannels() {
   }
 }
 
-function triggerDownload(filename, content, mimeType) {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
+function buildChannelDrawer(ch) {
+  const drawer = el("div", "ch-drawer");
 
-function csvCell(value) {
-  let str = String(value ?? "");
-  if (/^[=+\-@\t\r]/.test(str)) {
-    str = `'${str}`;
+  const metaRow = el("div", "drawer-meta");
+  const infoParts = [];
+  if (ch.codec) infoParts.push(`Codec: ${ch.codec}`);
+  if (appState.status?.updated_at) infoParts.push(`Checked ${formatRelative(appState.status.updated_at)}`);
+  metaRow.appendChild(el("span", "mono", infoParts.join(" · ") || "Verified stream"));
+
+  if (ch.status === "grace") {
+    const label = ch.failure_reason ? `Grace (${ch.failure_reason})` : "Grace retry";
+    metaRow.appendChild(el("span", "pill pill-grace", label));
+  } else {
+    metaRow.appendChild(el("span", "pill pill-healthy", "Healthy"));
   }
-  return `"${str.replace(/"/g, '""')}"`;
+  drawer.appendChild(metaRow);
+
+  if (ch.url && isSafeHTTPorHTTPS(ch.url)) {
+    drawer.appendChild(el("div", "drawer-url mono", ch.url));
+
+    const actions = el("div", "drawer-actions");
+    const openLink = el("a", "btn btn-secondary", "Open Stream");
+    openLink.href = ch.url;
+    openLink.target = "_blank";
+    openLink.rel = "noopener noreferrer";
+
+    const copyBtn = el("button", "btn btn-primary", "Copy Link");
+    copyBtn.type = "button";
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(ch.url);
+        showToast(`Copied stream URL for ${ch.name}`);
+      } catch {
+        showToast("Copy failed — copy URL shown above");
+      }
+    });
+
+    actions.append(openLink, copyBtn);
+    drawer.appendChild(actions);
+  }
+
+  return drawer;
 }
 
-function getFilteredDiagnostics() {
-  const diags = appState.status?.diagnostics || [];
-  return diags.filter(d => appState.reason === "All" || d.reason === appState.reason);
+function formatReasonBadge(reason) {
+  switch (reason) {
+    case "geo_blocked":
+      return "Geo · 403";
+    case "timeout":
+      return "Timeout";
+    case "http_error":
+      return "HTTP Error";
+    case "invalid_hls":
+      return "Dead HLS";
+    case "network_error":
+      return "Network";
+    case "ffprobe_failed":
+      return "No Stream";
+    default:
+      return reason || "Failed";
+  }
 }
 
 function renderDiagnostics() {
@@ -331,53 +434,76 @@ function renderDiagnostics() {
   const healthRow = document.getElementById("source-health-row");
   healthRow.replaceChildren();
   (st?.sources || []).forEach(src => {
-    const label = `${src.label}: ${src.method} (${src.channel_count})`;
-    const badge = el("span", `badge ${src.method === "failed" ? "badge-warn" : ""}`, label);
-    if (src.detail) badge.title = src.detail;
-    healthRow.appendChild(badge);
+    const pill = el("span", `pill ${src.method === "failed" ? "pill-grace" : "pill-dropped"}`, `${src.label}: ${src.method} (${src.channel_count})`);
+    if (src.detail) pill.title = src.detail;
+    healthRow.appendChild(pill);
   });
 
-  const reasonCounts = { All: diags.length };
-  diags.forEach(d => {
-    reasonCounts[d.reason] = (reasonCounts[d.reason] || 0) + 1;
-  });
+  const deadItems = diags.filter(d => d.reason !== "geo_blocked");
+  const geoItems = diags.filter(d => d.reason === "geo_blocked");
+  const graceItems = appState.channels.filter(c => c.status === "grace").map(c => ({
+    name: c.name,
+    language: c.language,
+    group: c.group,
+    reason: c.failure_reason || "timeout",
+    detail: c.failure_detail || "Kept in playlist during 1-fail grace window",
+    fail_count: c.fail_count || 1,
+  }));
 
-  const pillsWrap = document.getElementById("reason-pills");
-  pillsWrap.replaceChildren();
-  Object.entries(reasonCounts).forEach(([reason, count]) => {
-    const btn = el("button", `pill-btn${appState.reason === reason ? " active" : ""}`, `${reason} (${count})`);
-    btn.type = "button";
-    btn.addEventListener("click", () => {
-      appState.reason = reason;
+  const groups = [
+    { key: "dead", title: "Dead / Timeout", pillClass: "pill-dropped", items: deadItems, emptyMsg: "No dead or timed-out streams." },
+    { key: "geo", title: "Geo-Blocked (Cloud Runner)", pillClass: "pill-dropped", items: geoItems, emptyMsg: "No geo-blocked streams detected." },
+    { key: "grace", title: "Grace Window (Retrying)", pillClass: "pill-grace", items: graceItems, emptyMsg: "No channels currently in grace window." },
+  ];
+
+  const container = document.getElementById("diag-groups");
+  container.replaceChildren();
+
+  groups.forEach(grp => {
+    const isOpen = Boolean(appState.diagOpen[grp.key]);
+    const wrap = el("div", `diag-group${isOpen ? " is-open" : ""}`);
+
+    const head = el("button", "diag-group-head");
+    head.type = "button";
+    head.setAttribute("aria-expanded", String(isOpen));
+    head.addEventListener("click", () => {
+      appState.diagOpen[grp.key] = !isOpen;
       renderDiagnostics();
     });
-    pillsWrap.appendChild(btn);
+
+    const left = el("div", "diag-group-title");
+    left.appendChild(el("span", "", grp.title));
+    left.appendChild(el("span", `pill tabular ${grp.pillClass}`, String(grp.items.length)));
+    head.append(left, createChevronSVG());
+    wrap.appendChild(head);
+
+    if (isOpen) {
+      const list = el("div", "diag-list");
+      if (!grp.items.length) {
+        const emptyRow = el("div", "diag-row subcopy", grp.emptyMsg);
+        list.appendChild(emptyRow);
+      } else {
+        const frag = document.createDocumentFragment();
+        grp.items.forEach(item => {
+          const row = el("div", "diag-row");
+          const info = el("div", "diag-info");
+          info.appendChild(el("div", "diag-name", item.name));
+          const subText = [item.group || item.language, item.detail, item.fail_count ? `${item.fail_count}x` : ""]
+            .filter(Boolean)
+            .join(" · ");
+          info.appendChild(el("div", "diag-detail", subText));
+
+          const badge = el("span", `pill mono ${grp.pillClass}`, formatReasonBadge(item.reason));
+          row.append(info, badge);
+          frag.appendChild(row);
+        });
+        list.appendChild(frag);
+      }
+      wrap.appendChild(list);
+    }
+
+    container.appendChild(wrap);
   });
-
-  const tbody = document.getElementById("diagnostics-tbody");
-  tbody.replaceChildren();
-
-  const rows = getFilteredDiagnostics();
-  if (!rows.length) {
-    const tr = el("tr");
-    const td = el("td", "empty-cell", "No failed streams in this filter.");
-    td.colSpan = 4;
-    tr.appendChild(td);
-    tbody.appendChild(tr);
-    return;
-  }
-
-  const frag = document.createDocumentFragment();
-  rows.forEach(d => {
-    const tr = el("tr");
-    tr.appendChild(el("td", "", d.name));
-    tr.appendChild(el("td", "muted", d.language || d.group));
-    const detailText = d.detail ? `${d.reason}: ${d.detail}` : d.reason;
-    tr.appendChild(el("td", d.reason === "geo_blocked" ? "warn-text" : "err-text", detailText));
-    tr.appendChild(el("td", "align-right mono muted", `${d.fail_count}x`));
-    frag.appendChild(tr);
-  });
-  tbody.appendChild(frag);
 }
 
 function renderSources() {
@@ -388,7 +514,7 @@ function renderSources() {
   document.getElementById("tab-count-sources").textContent = String(sources.length);
 
   if (!sources.length) {
-    list.appendChild(el("div", "card muted", "No playlist sources configured."));
+    list.appendChild(el("div", "card subcopy", "No playlist sources configured."));
     return;
   }
 
@@ -398,7 +524,7 @@ function renderSources() {
     const item = el("div", "source-item");
     const meta = el("div", "source-meta");
     meta.appendChild(el("div", "source-title", `#${idx + 1} ${src.label} (${src.id})`));
-    meta.appendChild(el("div", "source-url mono muted", (src.urls || [])[0] || "API-only"));
+    meta.appendChild(el("div", "source-url mono", (src.urls || [])[0] || "API-only"));
 
     const actions = el("div", "row-gap");
 
@@ -412,20 +538,18 @@ function renderSources() {
     downBtn.disabled = idx === sources.length - 1;
     downBtn.addEventListener("click", () => moveSource(idx, 1));
 
-    const toggleBtn = el("button", `btn btn-secondary ${src.enabled ? "ok-text" : "muted"}`, src.enabled ? "Enabled" : "Paused");
+    const toggleBtn = el("button", `btn btn-secondary`, src.enabled ? "Enabled" : "Paused");
     toggleBtn.type = "button";
     toggleBtn.addEventListener("click", () => {
       src.enabled = !src.enabled;
-      appState.sourcesDirty = true;
       renderSources();
     });
 
-    const delBtn = el("button", "btn btn-secondary err-text", "Remove");
+    const delBtn = el("button", "btn btn-secondary", "Remove");
     delBtn.type = "button";
     delBtn.addEventListener("click", () => {
       appState.sourcesCfg.sources.splice(idx, 1);
       normalizePriorities();
-      appState.sourcesDirty = true;
       renderSources();
     });
 
@@ -447,13 +571,12 @@ function moveSource(idx, delta) {
   if (target < 0 || target >= arr.length) return;
   [arr[idx], arr[target]] = [arr[target], arr[idx]];
   normalizePriorities();
-  appState.sourcesDirty = true;
   renderSources();
 }
 
 function switchTab(tab) {
   appState.tab = tab;
-  document.querySelectorAll(".tab-btn").forEach(btn => {
+  document.querySelectorAll(".seg-tab").forEach(btn => {
     const active = btn.dataset.tab === tab;
     btn.classList.toggle("active", active);
     btn.setAttribute("aria-selected", String(active));
@@ -463,8 +586,156 @@ function switchTab(tab) {
   });
 }
 
+function triggerDownload(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function csvCell(value) {
+  let str = String(value ?? "");
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
+}
+
+function encodeBase64UTF8(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = "";
+  for (const b of bytes) {
+    bin += String.fromCharCode(b);
+  }
+  return btoa(bin);
+}
+
+function setSyncUI(active, message) {
+  appState.syncing = active;
+  document.getElementById("sync-now-btn").disabled = active;
+  document.getElementById("sync-icon").classList.toggle("is-spinning", active);
+  if (message) {
+    document.getElementById("sync-meta").textContent = message;
+  } else {
+    renderHeader();
+  }
+}
+
+async function pollGitHubWorkflow(slug, pat) {
+  const headers = {
+    Authorization: `Bearer ${pat}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+  };
+  for (let attempt = 0; attempt < 36; attempt++) {
+    await new Promise(r => setTimeout(r, 6000));
+    try {
+      const res = await fetch(`https://api.github.com/repos/${slug}/actions/workflows/sync.yml/runs?per_page=1`, { headers });
+      if (!res.ok) continue;
+      const data = await res.json();
+      const latest = (data.workflow_runs || [])[0];
+      if (!latest) continue;
+      if (latest.status === "completed") {
+        setSyncUI(true, "Deploy finishing… refreshing dashboard");
+        await new Promise(r => setTimeout(r, 5000));
+        await loadData();
+        setSyncUI(false);
+        showToast(latest.conclusion === "success" ? "Sync complete — dashboard updated" : `Sync finished (${latest.conclusion})`);
+        return;
+      }
+      setSyncUI(true, `Syncing in GitHub Actions (${latest.status})…`);
+    } catch {
+      // keep polling quietly
+    }
+  }
+  setSyncUI(false);
+  showToast("Sync still running in GitHub Actions");
+}
+
+async function triggerWorkflow(slug, pat) {
+  const branch = localStorage.getItem(STORAGE_BRANCH) || "main";
+  setSyncUI(true, "Triggering GitHub Actions sync…");
+  try {
+    const res = await fetch(`https://api.github.com/repos/${slug}/actions/workflows/sync.yml/dispatches`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${pat}`,
+        Accept: "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+      body: JSON.stringify({ ref: branch }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    showToast("Triggered GitHub Actions sync");
+    setSyncUI(true, "Sync queued in GitHub Actions…");
+    pollGitHubWorkflow(slug, pat);
+  } catch (err) {
+    setSyncUI(false);
+    showToast(`Sync trigger failed (${err.message})`);
+  }
+}
+
+async function commitSourcesToGitHub() {
+  const pat = getPAT();
+  const slug = detectRepoSlug();
+  const branch = localStorage.getItem(STORAGE_BRANCH) || "main";
+  if (!pat || !/^[\w.-]+\/[\w.-]+$/.test(slug)) {
+    showToast("Connect your GitHub token & owner/repo first");
+    return;
+  }
+  if (!appState.sourcesCfg?.sources?.length) {
+    showToast("Cannot save an empty sources list");
+    return;
+  }
+
+  const btn = document.getElementById("commit-sources-btn");
+  btn.disabled = true;
+  try {
+    const apiBase = `https://api.github.com/repos/${slug}/contents/config/sources.json`;
+    const headers = {
+      Authorization: `Bearer ${pat}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+    };
+
+    const getRes = await fetch(`${apiBase}?ref=${encodeURIComponent(branch)}`, { headers });
+    if (!getRes.ok) {
+      throw new Error(`GitHub read failed (${getRes.status})`);
+    }
+    const current = await getRes.json();
+    const contentText = JSON.stringify(appState.sourcesCfg, null, 2) + "\n";
+    const encoded = encodeBase64UTF8(contentText);
+
+    const putRes = await fetch(apiBase, {
+      method: "PUT",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: "chore: update playlist sources via StreamSync dashboard",
+        content: encoded,
+        sha: current.sha,
+        branch,
+      }),
+    });
+    if (!putRes.ok) {
+      throw new Error(`GitHub save failed (${putRes.status})`);
+    }
+
+    showToast("Saved config/sources.json — GitHub Actions rebuild started");
+    setSyncUI(true, "Rebuild queued in GitHub Actions…");
+    pollGitHubWorkflow(slug, pat);
+  } catch (err) {
+    showToast(err.message || "Failed to save to GitHub");
+  } finally {
+    btn.disabled = !getPAT();
+  }
+}
+
 function bindEvents() {
-  document.querySelectorAll(".tab-btn").forEach(btn => {
+  document.querySelectorAll(".seg-tab").forEach(btn => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
 
@@ -485,27 +756,69 @@ function bindEvents() {
     renderChannels();
   });
 
-  document.getElementById("copy-url-btn").addEventListener("click", async () => {
+  document.getElementById("copy-url-btn").addEventListener("click", async function() {
+    const btn = this;
     try {
       await navigator.clipboard.writeText(getPlaylistPublicURL());
+      btn.textContent = "Copied!";
+      btn.classList.add("is-copied");
       showToast("Copied permanent playlist.m3u URL");
+      setTimeout(() => {
+        btn.textContent = "Copy M3U";
+        btn.classList.remove("is-copied");
+      }, 2000);
     } catch {
       showToast("Copy failed — copy the link shown in the header");
     }
   });
 
   document.getElementById("sync-now-btn").addEventListener("click", async () => {
+    if (appState.syncing) return;
     const pat = getPAT();
     const slug = detectRepoSlug();
-    if (!pat || !slug) {
+    if (!pat || !/^[\w.-]+\/[\w.-]+$/.test(slug)) {
       if (slug) {
         window.open(`https://github.com/${slug}/actions`, "_blank", "noopener,noreferrer");
       } else {
-        showToast("Open Manage Sources to connect your repo token first");
+        showToast("Connect your repo token in Sources to trigger sync from here");
       }
       return;
     }
     await triggerWorkflow(slug, pat);
+  });
+
+  document.getElementById("export-diag-csv-btn").addEventListener("click", () => {
+    const diags = appState.status?.diagnostics || [];
+    const graceItems = appState.channels.filter(c => c.status === "grace").map(c => ({
+      name: c.name,
+      language: c.language,
+      group: c.group,
+      reason: c.failure_reason || "grace",
+      detail: c.failure_detail || "Grace window",
+      fail_count: c.fail_count || 1,
+    }));
+    const rows = [...diags, ...graceItems];
+    if (!rows.length) {
+      showToast("No diagnostics entries to export");
+      return;
+    }
+    const header = ["Channel", "Language", "Group", "Reason", "Detail", "Consecutive Fails"].map(csvCell).join(",");
+    const lines = rows.map(d => [d.name, d.language, d.group, d.reason, d.detail, d.fail_count].map(csvCell).join(","));
+    const stamp = (appState.status?.updated_at || new Date().toISOString()).slice(0, 10);
+    triggerDownload(`streamsync-diagnostics-${stamp}.csv`, [header, ...lines].join("\n") + "\n", "text/csv;charset=utf-8");
+    showToast(`Exported ${rows.length} diagnostics rows (CSV)`);
+  });
+
+  document.getElementById("export-diag-json-btn").addEventListener("click", () => {
+    if (!appState.status) {
+      showToast("No diagnostics data loaded");
+      return;
+    }
+    const graceItems = appState.channels.filter(c => c.status === "grace");
+    const payload = { ...appState.status, grace_items: graceItems };
+    const stamp = (appState.status.updated_at || new Date().toISOString()).slice(0, 10);
+    triggerDownload(`streamsync-diagnostics-${stamp}.json`, JSON.stringify(payload, null, 2) + "\n", "application/json");
+    showToast("Exported diagnostics report (JSON)");
   });
 
   document.getElementById("toggle-token-btn").addEventListener("click", () => {
@@ -513,8 +826,7 @@ function bindEvents() {
     panel.classList.toggle("hidden");
     const slugInput = document.getElementById("repo-slug-input");
     if (!slugInput.value) slugInput.value = detectRepoSlug();
-    const branchInput = document.getElementById("repo-branch-input");
-    branchInput.value = localStorage.getItem(STORAGE_BRANCH) || "main";
+    document.getElementById("repo-branch-input").value = localStorage.getItem(STORAGE_BRANCH) || "main";
   });
 
   document.getElementById("save-pat-btn").addEventListener("click", () => {
@@ -590,7 +902,6 @@ function bindEvents() {
       category_map: { default: "General" },
     });
 
-    appState.sourcesDirty = true;
     e.target.reset();
     document.getElementById("new-exclude-not247").checked = true;
     renderSources();
@@ -603,120 +914,7 @@ function bindEvents() {
     showToast("Downloaded sources.json");
   });
 
-  document.getElementById("export-diag-csv-btn").addEventListener("click", () => {
-    const rows = getFilteredDiagnostics();
-    if (!rows.length) {
-      showToast("No diagnostics entries to export");
-      return;
-    }
-    const header = ["Channel", "Language", "Group", "Reason", "Detail", "Consecutive Fails"].map(csvCell).join(",");
-    const lines = rows.map(d =>
-      [d.name, d.language, d.group, d.reason, d.detail, d.fail_count].map(csvCell).join(",")
-    );
-    const stamp = (appState.status?.updated_at || new Date().toISOString()).slice(0, 10);
-    triggerDownload(`streamsync-diagnostics-${stamp}.csv`, [header, ...lines].join("\n") + "\n", "text/csv;charset=utf-8");
-    showToast(`Exported ${rows.length} diagnostics rows (CSV)`);
-  });
-
-  document.getElementById("export-diag-json-btn").addEventListener("click", () => {
-    if (!appState.status) {
-      showToast("No diagnostics data loaded");
-      return;
-    }
-    const payload = {
-      ...appState.status,
-      active_filter: appState.reason,
-      diagnostics: getFilteredDiagnostics(),
-    };
-    const stamp = (appState.status.updated_at || new Date().toISOString()).slice(0, 10);
-    triggerDownload(`streamsync-diagnostics-${stamp}.json`, JSON.stringify(payload, null, 2) + "\n", "application/json");
-    showToast("Exported diagnostics report (JSON)");
-  });
-
   document.getElementById("commit-sources-btn").addEventListener("click", commitSourcesToGitHub);
-}
-
-function encodeBase64UTF8(str) {
-  const bytes = new TextEncoder().encode(str);
-  let bin = "";
-  for (const b of bytes) {
-    bin += String.fromCharCode(b);
-  }
-  return btoa(bin);
-}
-
-async function commitSourcesToGitHub() {
-  const pat = getPAT();
-  const slug = detectRepoSlug();
-  const branch = localStorage.getItem(STORAGE_BRANCH) || "main";
-  if (!pat || !/^[\w.-]+\/[\w.-]+$/.test(slug)) {
-    showToast("Connect your GitHub token & owner/repo first");
-    return;
-  }
-  if (!appState.sourcesCfg?.sources?.length) {
-    showToast("Cannot save an empty sources list");
-    return;
-  }
-
-  const btn = document.getElementById("commit-sources-btn");
-  btn.disabled = true;
-  try {
-    const apiBase = `https://api.github.com/repos/${slug}/contents/config/sources.json`;
-    const headers = {
-      Authorization: `Bearer ${pat}`,
-      Accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-    };
-
-    const getRes = await fetch(`${apiBase}?ref=${encodeURIComponent(branch)}`, { headers });
-    if (!getRes.ok) {
-      throw new Error(`GitHub read failed (${getRes.status})`);
-    }
-    const current = await getRes.json();
-    const contentText = JSON.stringify(appState.sourcesCfg, null, 2) + "\n";
-    const encoded = encodeBase64UTF8(contentText);
-
-    const putRes = await fetch(apiBase, {
-      method: "PUT",
-      headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        message: "chore: update playlist sources via StreamSync dashboard",
-        content: encoded,
-        sha: current.sha,
-        branch,
-      }),
-    });
-    if (!putRes.ok) {
-      throw new Error(`GitHub save failed (${putRes.status})`);
-    }
-
-    appState.sourcesDirty = false;
-    showToast("Saved config/sources.json — GitHub Actions rebuild started");
-  } catch (err) {
-    showToast(err.message || "Failed to save to GitHub");
-  } finally {
-    btn.disabled = !getPAT();
-  }
-}
-
-async function triggerWorkflow(slug, pat) {
-  const branch = localStorage.getItem(STORAGE_BRANCH) || "main";
-  try {
-    const res = await fetch(`https://api.github.com/repos/${slug}/actions/workflows/sync.yml/dispatches`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${pat}`,
-        Accept: "application/vnd.github+json",
-        "Content-Type": "application/json",
-        "X-GitHub-Api-Version": "2022-11-28",
-      },
-      body: JSON.stringify({ ref: branch }),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    showToast("Triggered GitHub Actions sync");
-  } catch (err) {
-    showToast(`Sync trigger failed (${err.message})`);
-  }
 }
 
 initTheme();
