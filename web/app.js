@@ -333,7 +333,8 @@ function renderChannels() {
     summary.addEventListener("click", () => toggleChannelCard(card, summary, ch, key));
 
     const left = el("div", "ch-left");
-    const avatar = el("span", "ch-logo", initials(displayName));
+    const avatar = el("span", "ch-logo");
+    avatar.appendChild(el("span", "ch-logo-fallback", initials(displayName)));
     if (ch.logo && isSafeHTTPS(ch.logo)) {
       const img = document.createElement("img");
       img.src = ch.logo;
@@ -342,8 +343,15 @@ function renderChannels() {
       img.decoding = "async";
       img.referrerPolicy = "no-referrer";
       img.addEventListener("load", () => {
-        avatar.replaceChildren(img);
+        img.classList.add("is-loaded");
       });
+      img.addEventListener("error", () => {
+        img.remove();
+      });
+      if (img.complete && img.naturalWidth > 0) {
+        img.classList.add("is-loaded");
+      }
+      avatar.appendChild(img);
     }
 
     const meta = el("div", "ch-meta");
