@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -236,6 +238,8 @@ func copyWebAssets(webDir, outDir string) error {
 	if err != nil {
 		return fmt.Errorf("read web dir: %w", err)
 	}
+	hashes := make(map[string]string)
+	files := make(map[string][]byte)
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -244,6 +248,21 @@ func copyWebAssets(webDir, outDir string) error {
 		data, err := os.ReadFile(filepath.Join(webDir, name))
 		if err != nil {
 			return err
+		}
+		files[name] = data
+		sum := sha256.Sum256(data)
+		hashes[name] = hex.EncodeToString(sum[:4])
+	}
+	for name, data := range files {
+		if name == "index.html" {
+			html := string(data)
+			if h, ok := hashes["styles.css"]; ok {
+				html = strings.ReplaceAll(html, `href="styles.css"`, `href="styles.css?v=`+h+`"`)
+			}
+			if h, ok := hashes["app.js"]; ok {
+				html = strings.ReplaceAll(html, `src="app.js"`, `src="app.js?v=`+h+`"`)
+			}
+			data = []byte(html)
 		}
 		if err := state.WriteFileAtomic(filepath.Join(outDir, name), data); err != nil {
 			return err
