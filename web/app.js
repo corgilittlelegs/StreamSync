@@ -9,6 +9,7 @@ const appState = {
   channels: [],
   status: null,
   sourcesCfg: null,
+  sourcesDirty: false,
   tab: "channels",
   search: "",
   lang: "All",
@@ -69,6 +70,14 @@ function isAllowedSourceURL(raw) {
 function initials(name) {
   const parts = String(name || "?").trim().split(/\s+/).slice(0, 2);
   return parts.map(p => p[0] || "").join("").toUpperCase() || "?";
+}
+
+function cleanChannelName(name) {
+  return String(name || "")
+    .replace(/\s*\((?:\d{3,4}[pi]|4k|hd|sd|uhd|fhd)\)/gi, "")
+    .replace(/\s*\[(?:geo-blocked|not 24\/7)\]/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .trim() || String(name || "");
 }
 
 function formatRelative(iso) {
@@ -281,6 +290,18 @@ function renderChannels() {
     return true;
   });
 
+  const isFiltered = Boolean(q) || appState.lang !== "All" || appState.category !== "All";
+  const countEl = document.getElementById("search-count");
+  const searchInput = document.getElementById("channel-search");
+  if (isFiltered) {
+    countEl.textContent = `${filtered.length} match${filtered.length === 1 ? "" : "es"}`;
+    countEl.classList.remove("hidden");
+    searchInput.classList.add("has-count");
+  } else {
+    countEl.classList.add("hidden");
+    searchInput.classList.remove("has-count");
+  }
+
   const grid = document.getElementById("channels-grid");
   grid.replaceChildren();
 
@@ -301,19 +322,18 @@ function renderChannels() {
     const ch = filtered[i];
     const key = channelKey(ch, i);
     const isOpen = appState.expandedKey === key;
+    const displayName = cleanChannelName(ch.name);
 
     const card = el("article", `ch-card${isOpen ? " is-open" : ""}`);
+    card.dataset.key = key;
 
     const summary = el("button", "ch-summary");
     summary.type = "button";
     summary.setAttribute("aria-expanded", String(isOpen));
-    summary.addEventListener("click", () => {
-      appState.expandedKey = isOpen ? null : key;
-      renderChannels();
-    });
+    summary.addEventListener("click", () => toggleChannelCard(card, summary, ch, key));
 
     const left = el("div", "ch-left");
-    const avatar = el("span", "ch-logo");
+    const avatar = el("span", "ch-logo", initials(displayName));
     if (ch.logo && isSafeHTTPS(ch.logo)) {
       const img = document.createElement("img");
       img.src = ch.logo;
@@ -321,17 +341,16 @@ function renderChannels() {
       img.loading = "lazy";
       img.decoding = "async";
       img.referrerPolicy = "no-referrer";
-      img.addEventListener("error", () => {
-        avatar.textContent = initials(ch.name);
+      img.addEventListener("load", () => {
+        avatar.replaceChildren(img);
       });
-      avatar.appendChild(img);
-    } else {
-      avatar.textContent = initials(ch.name);
     }
 
     const meta = el("div", "ch-meta");
     const titleRow = el("div", "ch-title-row");
-    titleRow.appendChild(el("span", "ch-title", ch.name));
+    const titleEl = el("span", "ch-title", displayName);
+    titleEl.title = ch.name;
+    titleRow.appendChild(titleEl);
     if (ch.resolution) {
       titleRow.appendChild(el("span", "res-pill mono", ch.resolution));
     }
@@ -364,6 +383,29 @@ function renderChannels() {
   }
 }
 
+function closeOpenChannelCard() {
+  const prevOpen = document.querySelector("#channels-grid .ch-card.is-open");
+  if (prevOpen) {
+    prevOpen.classList.remove("is-open");
+    const prevBtn = prevOpen.querySelector(".ch-summary");
+    if (prevBtn) prevBtn.setAttribute("aria-expanded", "false");
+    const prevDrawer = prevOpen.querySelector(".ch-drawer");
+    if (prevDrawer) prevDrawer.remove();
+  }
+  appState.expandedKey = null;
+}
+
+function toggleChannelCard(card, summary, ch, key) {
+  const wasOpen = appState.expandedKey === key;
+  closeOpenChannelCard();
+  if (wasOpen) return;
+
+  appState.expandedKey = key;
+  card.classList.add("is-open");
+  summary.setAttribute("aria-expanded", "true");
+  card.appendChild(buildChannelDrawer(ch));
+}
+
 function buildChannelDrawer(ch) {
   const drawer = el("div", "ch-drawer");
 
@@ -385,23 +427,24 @@ function buildChannelDrawer(ch) {
     drawer.appendChild(el("div", "drawer-url mono", ch.url));
 
     const actions = el("div", "drawer-actions");
-    const openLink = el("a", "btn btn-secondary", "Open Stream");
-    openLink.href = ch.url;
-    openLink.target = "_blank";
-    openLink.rel = "noopener noreferrer";
-
     const copyBtn = el("button", "btn btn-primary", "Copy Link");
     copyBtn.type = "button";
     copyBtn.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(ch.url);
-        showToast(`Copied stream URL for ${ch.name}`);
+        showToast(`Copied stream URL for ${cleanChannelName(ch.name)}`);
       } catch {
         showToast("Copy failed — copy URL shown above");
       }
     });
 
-    actions.append(openLink, copyBtn);
+    const openLink = el("a", "btn btn-secondary", "Open Stream");
+    openLink.href = ch.url;
+    openLink.target = "_blank";
+    openLink.rel = "noopener noreferrer";
+    openLink.title = "Plays directly in Safari/mobile or opens .m3u8 for VLC";
+
+    actions.append(copyBtn, openLink);
     drawer.appendChild(actions);
   }
 
@@ -506,7 +549,14 @@ function renderDiagnostics() {
   });
 }
 
+function setSourcesDirty(dirty) {
+  appState.sourcesDirty = dirty;
+  const badge = document.getElementById("sources-dirty-badge");
+  if (badge) badge.classList.toggle("hidden", !dirty);
+}
+
 function renderSources() {
+  setSourcesDirty(appState.sourcesDirty);
   const list = document.getElementById("sources-list");
   list.replaceChildren();
   const sources = appState.sourcesCfg?.sources || [];
@@ -542,6 +592,7 @@ function renderSources() {
     toggleBtn.type = "button";
     toggleBtn.addEventListener("click", () => {
       src.enabled = !src.enabled;
+      appState.sourcesDirty = true;
       renderSources();
     });
 
@@ -550,6 +601,7 @@ function renderSources() {
     delBtn.addEventListener("click", () => {
       appState.sourcesCfg.sources.splice(idx, 1);
       normalizePriorities();
+      appState.sourcesDirty = true;
       renderSources();
     });
 
@@ -571,6 +623,7 @@ function moveSource(idx, delta) {
   if (target < 0 || target >= arr.length) return;
   [arr[idx], arr[target]] = [arr[target], arr[idx]];
   normalizePriorities();
+  appState.sourcesDirty = true;
   renderSources();
 }
 
@@ -724,6 +777,7 @@ async function commitSourcesToGitHub() {
       throw new Error(`GitHub save failed (${putRes.status})`);
     }
 
+    setSourcesDirty(false);
     showToast("Saved config/sources.json — GitHub Actions rebuild started");
     setSyncUI(true, "Rebuild queued in GitHub Actions…");
     pollGitHubWorkflow(slug, pat);
@@ -904,6 +958,7 @@ function bindEvents() {
 
     e.target.reset();
     document.getElementById("new-exclude-not247").checked = true;
+    appState.sourcesDirty = true;
     renderSources();
     showToast(getPAT() ? `Added "${label}" — click Save & Sync to commit` : `Added "${label}" to local list`);
   });
@@ -915,6 +970,38 @@ function bindEvents() {
   });
 
   document.getElementById("commit-sources-btn").addEventListener("click", commitSourcesToGitHub);
+
+  const topBtn = document.getElementById("back-to-top-btn");
+  window.addEventListener("scroll", () => {
+    topBtn.classList.toggle("hidden", window.scrollY <= 500);
+  }, { passive: true });
+  topBtn.addEventListener("click", () => {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+
+  document.addEventListener("keydown", e => {
+    const tag = (document.activeElement?.tagName || "").toUpperCase();
+    const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+    if (e.key === "/" && !inInput && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      e.preventDefault();
+      if (appState.tab !== "channels") switchTab("channels");
+      document.getElementById("channel-search").focus();
+      return;
+    }
+    if (e.key === "Escape") {
+      const searchEl = document.getElementById("channel-search");
+      if (document.activeElement === searchEl && searchEl.value) {
+        searchEl.value = "";
+        appState.search = "";
+        appState.showAll = false;
+        renderChannels();
+        return;
+      }
+      if (appState.expandedKey) {
+        closeOpenChannelCard();
+      }
+    }
+  });
 }
 
 initTheme();

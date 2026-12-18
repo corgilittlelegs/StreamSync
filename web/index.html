@@ -95,7 +95,7 @@
               <div class="footer-label">Grace Window</div>
               <div class="footer-val-row">
                 <span id="stat-grace" class="footer-num tabular">—</span>
-                <span class="pill pill-grace">1 fail</span>
+                <span class="pill pill-grace" title="Channels kept in playlist across 1 transient failure">Retrying</span>
               </div>
             </div>
             <div class="footer-cell">
@@ -129,7 +129,8 @@
             <svg class="icon-sm search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
             </svg>
-            <input id="channel-search" class="input search-input" type="search" placeholder="Search channels or groups…" autocomplete="off" />
+            <input id="channel-search" class="input search-input" type="search" placeholder="Search channels or groups… (press /)" autocomplete="off" />
+            <span id="search-count" class="search-count tabular hidden"></span>
           </div>
 
           <div class="filter-controls">
@@ -208,6 +209,7 @@
               Exclude [Not 24/7] streams
             </label>
             <div class="row-gap">
+              <span id="sources-dirty-badge" class="pill pill-grace hidden">Unsaved</span>
               <button id="download-json-btn" type="button" class="btn btn-secondary">Download sources.json</button>
               <button type="submit" class="btn btn-secondary">+ Add to List</button>
               <button id="commit-sources-btn" type="button" class="btn btn-primary">Save &amp; Sync</button>
@@ -217,6 +219,12 @@
       </section>
     </main>
   </div>
+
+  <button id="back-to-top-btn" type="button" class="icon-btn back-to-top hidden" title="Back to top" aria-label="Scroll back to top">
+    <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <polyline points="18 15 12 9 6 15"/>
+    </svg>
+  </button>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   <script type="module" src="app.js"></script>
