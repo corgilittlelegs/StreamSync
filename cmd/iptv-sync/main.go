@@ -70,6 +70,7 @@ func main() {
 	outDir := flag.String("out-dir", "dist", "output directory deployed to GitHub Pages")
 	stateFile := flag.String("state-file", "cache/state.json", "path to flap-protection state file")
 	skipFFprobe := flag.Bool("skip-ffprobe", false, "skip Stage 2 ffprobe verification")
+	skipCatalog := flag.Bool("skip-catalog", false, "skip fetching iptv-org catalog index")
 	force := flag.Bool("force", false, "override sanity gate and overwrite playlist.m3u")
 	flag.Parse()
 
@@ -78,6 +79,11 @@ func main() {
 	sourcesCfg, err := config.LoadSources(filepath.Join(*configDir, "sources.json"))
 	if err != nil {
 		log.Fatalf("load sources.json: %v", err)
+	}
+	customCfgPath := filepath.Join(*configDir, "custom-playlists.json")
+	customCfg, err := config.LoadCustomPlaylists(customCfgPath)
+	if err != nil {
+		log.Fatalf("load custom-playlists.json: %v", err)
 	}
 	settings, err := config.LoadSettings(filepath.Join(*configDir, "settings.json"))
 	if err != nil {
@@ -126,6 +132,52 @@ func main() {
 		}
 	}
 
+	// Load shared iptv-org API dataset once (unverified metadata for search catalog + custom resolution).
+	var dataset *source.IPTVOrgDataset
+	catalogCachePath := filepath.Join(*cacheDir, "catalog.json")
+	catalogOutPath := filepath.Join(*outDir, "data", "catalog.json")
+	if !*skipCatalog {
+		ds, dsErr := source.LoadIPTVOrgDataset(ctx, settings, source.DefaultIPTVOrgAPIConfig())
+		if dsErr != nil {
+			log.Printf("warning: fetch iptv-org catalog dataset: %v", dsErr)
+		} else {
+			dataset = ds
+			catPayload := ds.BuildSearchCatalog()
+			if err := source.SaveCatalogCache(catalogCachePath, catPayload); err != nil {
+				log.Printf("warning: save catalog cache: %v", err)
+			}
+			if catBytes, err := json.Marshal(catPayload); err == nil {
+				if err := state.WriteFileAtomic(catalogOutPath, catBytes); err != nil {
+					log.Printf("warning: write catalog.json: %v", err)
+				}
+			}
+			log.Printf("built unverified catalog index with %d channels", catPayload.Count)
+		}
+	}
+	if dataset == nil {
+		if cached, err := source.LoadCatalogCache(catalogCachePath); err == nil {
+			if catBytes, err := json.Marshal(cached); err == nil {
+				_ = state.WriteFileAtomic(catalogOutPath, catBytes)
+			}
+			log.Printf("using cached catalog index (%d channels)", cached.Count)
+		}
+	}
+
+	customPayload := processCustomPlaylists(
+		ctx,
+		time.Now().UTC(),
+		customCfg,
+		dataset,
+		results,
+		prevState,
+		&nextState,
+		settings,
+		allEPGs,
+		*outDir,
+		*force,
+		checker.ValidateAll,
+	)
+
 	if err := state.Save(*stateFile, nextState); err != nil {
 		log.Printf("warning: save state: %v", err)
 	}
@@ -137,6 +189,18 @@ func main() {
 	if rawSources, err := os.ReadFile(filepath.Join(*configDir, "sources.json")); err == nil {
 		if err := state.WriteFileAtomic(filepath.Join(*outDir, "config", "sources.json"), rawSources); err != nil {
 			log.Fatalf("copy sources.json to dist: %v", err)
+		}
+	}
+	if rawCustom, err := os.ReadFile(customCfgPath); err == nil {
+		if err := state.WriteFileAtomic(filepath.Join(*outDir, "config", "custom-playlists.json"), rawCustom); err != nil {
+			log.Fatalf("copy custom-playlists.json to dist: %v", err)
+		}
+	} else if emptyCustom, err := json.MarshalIndent(config.CustomPlaylistsFile{Version: 1, Playlists: []config.CustomPlaylist{}}, "", "  "); err == nil {
+		_ = state.WriteFileAtomic(filepath.Join(*outDir, "config", "custom-playlists.json"), append(emptyCustom, '\n'))
+	}
+	if cpBytes, err := json.MarshalIndent(customPayload, "", "  "); err == nil {
+		if err := state.WriteFileAtomic(filepath.Join(*outDir, "data", "custom-playlists.json"), cpBytes); err != nil {
+			log.Fatalf("write data/custom-playlists.json: %v", err)
 		}
 	}
 

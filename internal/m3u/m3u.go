@@ -127,7 +127,7 @@ func buildChannel(extinf string, vlcLines []string, rawURL string) (Channel, boo
 	ch := Channel{
 		Name:         security.SanitizeText(displayName),
 		URL:          security.SanitizeText(streamURL),
-		CanonicalURL: canonicalizeURL(streamURL),
+		CanonicalURL: CanonicalizeURL(streamURL),
 		TVGID:        security.SanitizeAttr(attrs["tvg-id"]),
 		Category:     security.SanitizeAttr(attrs["group-title"]),
 		UserAgent:    security.SanitizeText(attrs["http-user-agent"]),
@@ -181,7 +181,7 @@ func buildChannel(extinf string, vlcLines []string, rawURL string) (Channel, boo
 func NormalizeAndMerge(sourceLists []SourceBatch, blocklist []string) ([]Channel, []string) {
 	blocked := make(map[string]struct{}, len(blocklist))
 	for _, b := range blocklist {
-		if c := canonicalizeURL(b); c != "" {
+		if c := CanonicalizeURL(b); c != "" {
 			blocked[c] = struct{}{}
 		}
 	}
@@ -476,7 +476,8 @@ func hasExcludedTag(name string, excludeTags []string) bool {
 	return false
 }
 
-func canonicalizeURL(raw string) string {
+// CanonicalizeURL normalizes scheme, host, and strips fragments for deduplication and state keys.
+func CanonicalizeURL(raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
 		return strings.TrimSpace(raw)

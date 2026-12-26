@@ -114,6 +114,9 @@
         <button data-tab="channels" class="seg-tab active" type="button" role="tab" aria-selected="true">
           Channels <span id="tab-count-channels" class="tab-num tabular">0</span>
         </button>
+        <button data-tab="builder" class="seg-tab" type="button" role="tab" aria-selected="false">
+          Builder <span id="tab-count-builder" class="tab-num tabular">0</span>
+        </button>
         <button data-tab="diagnostics" class="seg-tab" type="button" role="tab" aria-selected="false">
           Diagnostics <span id="tab-count-diagnostics" class="tab-num tabular">0</span>
         </button>
@@ -145,6 +148,131 @@
 
         <div id="channels-more-wrap" class="more-wrap hidden">
           <button id="show-all-channels-btn" type="button" class="btn btn-secondary">Show all channels</button>
+        </div>
+      </section>
+
+      <!-- Channel Builder Tab -->
+      <section id="tab-builder" class="tab-panel hidden">
+        <div class="card builder-top-card stack-sm">
+          <div class="builder-top-head">
+            <div class="stack-xs">
+              <div class="row-gap">
+                <span class="card-title">Custom Playlists</span>
+                <span id="builder-dirty-badge" class="pill pill-grace hidden">Unsaved</span>
+                <span id="builder-catalog-badge" class="pill pill-dropped tabular">Catalog lazy-loads</span>
+              </div>
+              <p class="subcopy">Search the global catalog without probing it. Only lists toggled <strong>Host on Pages</strong> are verified and published as separate URLs.</p>
+            </div>
+            <div class="row-gap">
+              <button id="builder-new-list-btn" type="button" class="btn btn-secondary">+ New List</button>
+              <button id="builder-save-sync-btn" type="button" class="btn btn-primary" disabled>Save &amp; Sync</button>
+            </div>
+          </div>
+
+          <div id="builder-playlist-strip" class="builder-playlist-strip" role="group" aria-label="Saved custom playlists"></div>
+
+          <div id="builder-active-meta" class="builder-active-meta hidden">
+            <div class="builder-meta-fields">
+              <label class="builder-field">
+                <span class="builder-label">List Name</span>
+                <input id="builder-list-name" class="input" type="text" maxlength="60" placeholder="e.g. Sports Night" autocomplete="off" />
+              </label>
+              <label class="builder-field">
+                <span class="builder-label">URL Slug</span>
+                <input id="builder-list-slug" class="input mono" type="text" maxlength="48" placeholder="sports-night" autocomplete="off" />
+              </label>
+              <label class="checkbox-label builder-host-toggle">
+                <input id="builder-list-host" type="checkbox" />
+                Host on Pages
+              </label>
+            </div>
+
+            <div class="builder-url-row">
+              <div class="url-bar builder-url-bar">
+                <div class="url-inner">
+                  <span id="builder-host-pill" class="pill pill-dropped">Draft</span>
+                  <span id="builder-list-url" class="mono url-text">Not hosted — download .m3u or enable Host on Pages</span>
+                </div>
+                <button id="builder-copy-url-btn" type="button" class="btn btn-secondary" disabled>Copy M3U</button>
+              </div>
+              <button id="builder-delete-list-btn" type="button" class="btn btn-secondary">Delete List</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="builder-mobile-switch" role="group" aria-label="Builder view switcher">
+          <button id="builder-view-catalog-btn" type="button" class="chip-btn active">Search Catalog</button>
+          <button id="builder-view-list-btn" type="button" class="chip-btn">My List (<span id="builder-mobile-count" class="tabular">0</span>)</button>
+        </div>
+
+        <div class="builder-grid">
+          <div id="builder-catalog-pane" class="stack-sm">
+            <div class="card builder-toolbar stack-sm">
+              <div class="search-wrap">
+                <svg class="icon-sm search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                </svg>
+                <input id="builder-search" class="input search-input" type="search" placeholder="Search name, alt name, country, or tvg-id…" autocomplete="off" />
+                <span id="builder-match-count" class="search-count tabular hidden"></span>
+              </div>
+              <div class="filter-controls">
+                <select id="builder-country-filter" class="select" aria-label="Country filter">
+                  <option value="All">All Countries</option>
+                </select>
+                <select id="builder-lang-filter" class="select" aria-label="Language filter">
+                  <option value="All">All Languages</option>
+                </select>
+                <select id="builder-category-filter" class="select" aria-label="Category filter">
+                  <option value="All">All Categories</option>
+                </select>
+                <label class="checkbox-label">
+                  <input id="builder-hide-not247" type="checkbox" checked />
+                  Hide [Not 24/7]
+                </label>
+              </div>
+            </div>
+
+            <div id="builder-results" class="stack-sm"></div>
+            <div id="builder-more-wrap" class="more-wrap hidden">
+              <button id="builder-show-more-btn" type="button" class="btn btn-secondary">Show more channels</button>
+            </div>
+          </div>
+
+          <aside id="builder-list-pane" class="builder-list-pane hidden-mobile">
+            <div class="card builder-selected-card">
+              <div class="builder-selected-head">
+                <div class="stack-xs">
+                  <div class="card-title" id="builder-selected-title">Select or create a list</div>
+                  <span id="builder-selected-summary" class="subcopy tabular">0 channels</span>
+                </div>
+                <button id="builder-clear-list-btn" type="button" class="btn btn-secondary">Clear</button>
+              </div>
+
+              <div id="builder-list-options" class="builder-list-options">
+                <label class="checkbox-label">
+                  <input id="builder-opt-failover" type="checkbox" checked />
+                  Auto-try backup streams
+                </label>
+                <select id="builder-opt-group" class="select" aria-label="Group mode">
+                  <option value="category">Group by Category</option>
+                  <option value="single">Single List Group</option>
+                  <option value="country">Group by Country</option>
+                </select>
+              </div>
+
+              <div id="builder-selected-list" class="builder-selected-list"></div>
+
+              <div class="builder-selected-foot">
+                <p id="builder-auth-note" class="subcopy">
+                  Visitors can save drafts locally in this browser and download unverified <code>.m3u</code> files anytime. Connect your GitHub token in <strong>Sources</strong> to commit &amp; verify hosted lists.
+                </p>
+                <div class="row-gap builder-foot-actions">
+                  <button id="builder-download-m3u-btn" type="button" class="btn btn-secondary">Download .m3u</button>
+                  <button id="builder-download-json-btn" type="button" class="btn btn-secondary">Download JSON</button>
+                </div>
+              </div>
+            </div>
+          </aside>
         </div>
       </section>
 

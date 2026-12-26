@@ -50,6 +50,7 @@ jobs:
           path: |
             cache
             dist/playlist.m3u
+            dist/custom
           key: iptv-state-${{ github.run_id }}
           restore-keys: |
             iptv-state-

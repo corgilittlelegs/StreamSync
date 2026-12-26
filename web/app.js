@@ -2,7 +2,10 @@ const STORAGE_THEME = "streamsync_theme";
 const STORAGE_PAT = "streamsync_pat";
 const STORAGE_REPO = "streamsync_repo";
 const STORAGE_BRANCH = "streamsync_branch";
+const STORAGE_CUSTOM_DRAFTS = "streamsync_custom_drafts";
 const PAGE_RENDER_CAP = 180;
+const CATALOG_RENDER_CAP = 80;
+const CUSTOM_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 const appState = {
@@ -10,6 +13,22 @@ const appState = {
   status: null,
   sourcesCfg: null,
   sourcesDirty: false,
+  customCfg: { version: 1, playlists: [] },
+  customStatus: null,
+  customDirty: false,
+  activeCustomID: null,
+  catalog: [],
+  catalogLoaded: false,
+  catalogLoading: false,
+  catalogError: "",
+  catalogMeta: null,
+  builderSearch: "",
+  builderCountry: "All",
+  builderLang: "All",
+  builderCategory: "All",
+  builderHideNot247: true,
+  builderLimit: CATALOG_RENDER_CAP,
+  builderMobileView: "catalog",
   tab: "channels",
   search: "",
   lang: "All",
@@ -142,18 +161,28 @@ function updateTokenUI() {
   const badge = document.getElementById("token-badge");
   const clearBtn = document.getElementById("clear-token-btn");
   const commitBtn = document.getElementById("commit-sources-btn");
+  const builderSaveBtn = document.getElementById("builder-save-sync-btn");
+  const authNote = document.getElementById("builder-auth-note");
 
   badge.textContent = unlocked ? "Unlocked (this browser)" : "Read-only";
   badge.className = unlocked ? "pill pill-healthy" : "pill pill-dropped";
   clearBtn.classList.toggle("hidden", !unlocked);
   commitBtn.disabled = !unlocked;
+  if (builderSaveBtn) builderSaveBtn.disabled = !unlocked;
+  if (authNote) {
+    authNote.textContent = unlocked
+      ? "Token connected: Save & Sync commits config/custom-playlists.json to GitHub and validates only lists toggled Host on Pages. Note: public repos make committed lists visible in config/."
+      : "Visitors can save drafts locally in this browser and download unverified .m3u files anytime. Connect your GitHub token in Sources to commit & verify hosted lists.";
+  }
 }
 
 async function loadData() {
-  const [plRes, stRes, srcRes] = await Promise.allSettled([
+  const [plRes, stRes, srcRes, customCfgRes, customStRes] = await Promise.allSettled([
     fetch("data/playlist.json", { cache: "no-store" }),
     fetch("data/status.json", { cache: "no-store" }),
     fetch("config/sources.json", { cache: "no-store" }),
+    fetch("config/custom-playlists.json", { cache: "no-store" }),
+    fetch("data/custom-playlists.json", { cache: "no-store" }),
   ]);
 
   if (plRes.status === "fulfilled" && plRes.value.ok) {
@@ -165,6 +194,34 @@ async function loadData() {
   if (srcRes.status === "fulfilled" && srcRes.value.ok) {
     appState.sourcesCfg = await srcRes.value.json();
   }
+  if (customCfgRes.status === "fulfilled" && customCfgRes.value.ok) {
+    const parsed = await customCfgRes.value.json();
+    if (parsed && Array.isArray(parsed.playlists)) {
+      appState.customCfg = parsed;
+    }
+  }
+  if (customStRes.status === "fulfilled" && customStRes.value.ok) {
+    appState.customStatus = await customStRes.value.json();
+  }
+
+  // Merge local visitor drafts if saved without a connected token and no unsaved edits exist.
+  if (!getPAT()) {
+    try {
+      const localRaw = localStorage.getItem(STORAGE_CUSTOM_DRAFTS);
+      if (localRaw) {
+        const localParsed = JSON.parse(localRaw);
+        if (localParsed && Array.isArray(localParsed.playlists) && localParsed.playlists.length > 0) {
+          appState.customCfg = localParsed;
+        }
+      }
+    } catch {
+      // ignore corrupted local draft cache
+    }
+  }
+
+  if (!appState.activeCustomID && appState.customCfg.playlists.length > 0) {
+    appState.activeCustomID = appState.customCfg.playlists[0].id;
+  }
 
   renderHeader();
   renderHealthCard();
@@ -172,6 +229,7 @@ async function loadData() {
   renderChannels();
   renderDiagnostics();
   renderSources();
+  renderBuilder();
 }
 
 function renderHeader() {
@@ -202,6 +260,7 @@ function renderHeader() {
 
   const graceItems = appState.channels.filter(c => c.status === "grace");
   document.getElementById("tab-count-channels").textContent = String(appState.channels.length);
+  document.getElementById("tab-count-builder").textContent = String((appState.customCfg?.playlists || []).filter(p => p.host).length);
   document.getElementById("tab-count-diagnostics").textContent = String((st.diagnostics || []).length + graceItems.length);
   document.getElementById("tab-count-sources").textContent = String((appState.sourcesCfg?.sources || []).length);
 }
@@ -642,9 +701,12 @@ function switchTab(tab) {
     btn.classList.toggle("active", active);
     btn.setAttribute("aria-selected", String(active));
   });
-  ["channels", "diagnostics", "sources"].forEach(id => {
+  ["channels", "builder", "diagnostics", "sources"].forEach(id => {
     document.getElementById(`tab-${id}`).classList.toggle("hidden", id !== tab);
   });
+  if (tab === "builder" && !appState.catalogLoaded && !appState.catalogLoading) {
+    loadCatalog();
+  }
 }
 
 function triggerDownload(filename, content, mimeType) {
@@ -992,6 +1054,10 @@ function bindEvents() {
     const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
     if (e.key === "/" && !inInput && !e.metaKey && !e.ctrlKey && !e.altKey) {
       e.preventDefault();
+      if (appState.tab === "builder") {
+        document.getElementById("builder-search").focus();
+        return;
+      }
       if (appState.tab !== "channels") switchTab("channels");
       document.getElementById("channel-search").focus();
       return;
@@ -1005,10 +1071,730 @@ function bindEvents() {
         renderChannels();
         return;
       }
+      const bSearch = document.getElementById("builder-search");
+      if (bSearch && document.activeElement === bSearch && bSearch.value) {
+        bSearch.value = "";
+        appState.builderSearch = "";
+        appState.builderLimit = CATALOG_RENDER_CAP;
+        renderBuilderCatalog();
+        return;
+      }
       if (appState.expandedKey) {
         closeOpenChannelCard();
       }
     }
+  });
+
+  bindBuilderEvents();
+}
+
+/* ==================== Channel Builder ==================== */
+
+function slugifyName(raw) {
+  return String(raw || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48) || "custom-list";
+}
+
+function uniqueCustomSlug(base) {
+  const clean = slugifyName(base);
+  const used = new Set((appState.customCfg?.playlists || []).map(p => p.id));
+  if (!used.has(clean)) return clean;
+  let n = 2;
+  while (used.has(`${clean.slice(0, 44)}-${n}`)) n++;
+  return `${clean.slice(0, 44)}-${n}`;
+}
+
+function getActiveCustomPlaylist() {
+  const list = appState.customCfg?.playlists || [];
+  if (!list.length) return null;
+  let found = list.find(p => p.id === appState.activeCustomID);
+  if (!found) {
+    found = list[0];
+    appState.activeCustomID = found.id;
+  }
+  return found;
+}
+
+function getCustomPublicURL(slug) {
+  return new URL(`custom/${slug}.m3u`, window.location.href).href;
+}
+
+function setCustomDirty(dirty) {
+  appState.customDirty = dirty;
+  const badge = document.getElementById("builder-dirty-badge");
+  if (badge) badge.classList.toggle("hidden", !dirty);
+  if (!getPAT() && dirty) {
+    try {
+      localStorage.setItem(STORAGE_CUSTOM_DRAFTS, JSON.stringify(appState.customCfg));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+}
+
+function channelRefKey(ref) {
+  if (ref.channel_id) return `id:${ref.channel_id}#${ref.feed || ""}`;
+  return `url:${String(ref.fallback_url || "").trim().toLowerCase()}`;
+}
+
+function catalogEntryKey(item) {
+  if (item.i) return `id:${item.i}#${item.f || ""}`;
+  return `url:${String(item.u || "").trim().toLowerCase()}`;
+}
+
+async function loadCatalog() {
+  appState.catalogLoading = true;
+  appState.catalogError = "";
+  renderBuilderCatalog();
+  try {
+    const res = await fetch("data/catalog.json", { cache: "default" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    appState.catalog = Array.isArray(data.items) ? data.items : [];
+    appState.catalogMeta = { count: data.count || appState.catalog.length, updated_at: data.updated_at };
+    appState.catalogLoaded = true;
+    populateBuilderFilters();
+  } catch (err) {
+    appState.catalogError = err.message || "Could not load catalog.json";
+  } finally {
+    appState.catalogLoading = false;
+    renderBuilderCatalog();
+  }
+}
+
+function populateBuilderFilters() {
+  const countries = new Set();
+  const langs = new Set();
+  const cats = new Set();
+  for (const item of appState.catalog) {
+    if (item.c) countries.add(item.c);
+    (item.l || []).forEach(l => langs.add(l));
+    (item.g || []).forEach(g => cats.add(g));
+  }
+  const fill = (id, allLabel, values) => {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    const prev = sel.value;
+    sel.replaceChildren();
+    const first = el("option", "", allLabel);
+    first.value = "All";
+    sel.appendChild(first);
+    [...values].sort().forEach(v => {
+      const opt = el("option", "", v);
+      opt.value = v;
+      sel.appendChild(opt);
+    });
+    sel.value = values.has(prev) ? prev : "All";
+  };
+  fill("builder-country-filter", "All Countries", countries);
+  fill("builder-lang-filter", "All Languages", langs);
+  fill("builder-category-filter", "All Categories", cats);
+}
+
+function renderBuilder() {
+  renderBuilderPlaylistBar();
+  renderBuilderCatalog();
+  renderBuilderSelected();
+  const tabCount = document.getElementById("tab-count-builder");
+  if (tabCount) {
+    tabCount.textContent = String((appState.customCfg?.playlists || []).filter(p => p.host).length);
+  }
+}
+
+function renderBuilderPlaylistBar() {
+  const strip = document.getElementById("builder-playlist-strip");
+  const metaWrap = document.getElementById("builder-active-meta");
+  const dirtyBadge = document.getElementById("builder-dirty-badge");
+  if (!strip || !metaWrap) return;
+
+  if (dirtyBadge) dirtyBadge.classList.toggle("hidden", !appState.customDirty);
+  strip.replaceChildren();
+  const lists = appState.customCfg?.playlists || [];
+
+  if (!lists.length) {
+    strip.appendChild(el("span", "subcopy", "No custom playlists yet — click + New List to start."));
+    metaWrap.classList.add("hidden");
+    return;
+  }
+
+  const active = getActiveCustomPlaylist();
+  lists.forEach(pl => {
+    const btn = el("button", `builder-pl-pill${pl.id === active?.id ? " active" : ""}`);
+    btn.type = "button";
+    btn.appendChild(el("span", `dot-sm ${pl.host ? "dot-healthy" : "dot-dropped"}`));
+    btn.appendChild(el("span", "", pl.name));
+    btn.appendChild(el("span", "tab-num tabular", String((pl.channels || []).length)));
+    btn.addEventListener("click", () => {
+      appState.activeCustomID = pl.id;
+      renderBuilder();
+    });
+    strip.appendChild(btn);
+  });
+
+  metaWrap.classList.remove("hidden");
+  document.getElementById("builder-list-name").value = active.name;
+  document.getElementById("builder-list-slug").value = active.id;
+  document.getElementById("builder-list-host").checked = Boolean(active.host);
+
+  const pill = document.getElementById("builder-host-pill");
+  const urlEl = document.getElementById("builder-list-url");
+  const copyBtn = document.getElementById("builder-copy-url-btn");
+
+  if (active.host) {
+    pill.textContent = "Hosted";
+    pill.className = "pill pill-healthy";
+    urlEl.textContent = getCustomPublicURL(active.id);
+    copyBtn.disabled = false;
+  } else {
+    pill.textContent = "Draft";
+    pill.className = "pill pill-dropped";
+    urlEl.textContent = "Not hosted — download .m3u or enable Host on Pages";
+    copyBtn.disabled = true;
+  }
+}
+
+function renderBuilderCatalog() {
+  const badge = document.getElementById("builder-catalog-badge");
+  const results = document.getElementById("builder-results");
+  const moreWrap = document.getElementById("builder-more-wrap");
+  const countEl = document.getElementById("builder-match-count");
+  const searchInput = document.getElementById("builder-search");
+  if (!results) return;
+
+  results.replaceChildren();
+  moreWrap.classList.add("hidden");
+
+  if (appState.catalogLoading) {
+    badge.textContent = "Loading catalog…";
+    results.appendChild(el("div", "card subcopy", "Loading unverified channel index…"));
+    return;
+  }
+  if (appState.catalogError) {
+    badge.textContent = "Catalog unavailable";
+    results.appendChild(el("div", "card subcopy", `Could not load data/catalog.json (${appState.catalogError}). Run iptv-sync without --skip-catalog.`));
+    return;
+  }
+  if (!appState.catalogLoaded) {
+    badge.textContent = "Catalog lazy-loads";
+    results.appendChild(el("div", "card subcopy", "Open Builder tab to load searchable global catalog."));
+    return;
+  }
+
+  badge.textContent = `${appState.catalog.length.toLocaleString()} indexed · unverified`;
+
+  const q = appState.builderSearch.trim().toLowerCase();
+  const filtered = appState.catalog.filter(item => {
+    if (appState.builderCountry !== "All" && item.c !== appState.builderCountry) return false;
+    if (appState.builderLang !== "All" && !(item.l || []).includes(appState.builderLang)) return false;
+    if (appState.builderCategory !== "All" && !(item.g || []).includes(appState.builderCategory)) return false;
+    if (appState.builderHideNot247 && (item.t || []).some(t => t.toLowerCase() === "not 24/7")) return false;
+    if (q) {
+      const hay = [item.n, ...(item.a || []), item.i, item.c, ...(item.l || []), ...(item.g || [])]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const isFiltered = Boolean(q) || appState.builderCountry !== "All" || appState.builderLang !== "All" || appState.builderCategory !== "All";
+  if (isFiltered) {
+    countEl.textContent = `${filtered.length} match${filtered.length === 1 ? "" : "es"}`;
+    countEl.classList.remove("hidden");
+    searchInput.classList.add("has-count");
+  } else {
+    countEl.classList.add("hidden");
+    searchInput.classList.remove("has-count");
+  }
+
+  if (!filtered.length) {
+    results.appendChild(el("div", "card subcopy", "No matching channels in catalog."));
+    return;
+  }
+
+  const active = getActiveCustomPlaylist();
+  const selectedKeys = new Set((active?.channels || []).map(channelRefKey));
+  const limit = Math.min(filtered.length, appState.builderLimit);
+  const frag = document.createDocumentFragment();
+
+  for (let i = 0; i < limit; i++) {
+    const item = filtered[i];
+    const key = catalogEntryKey(item);
+    const added = selectedKeys.has(key);
+
+    const card = el("article", `builder-cat-card${added ? " is-added" : ""}`);
+    const left = el("div", "ch-left");
+
+    const avatar = el("span", "ch-logo");
+    avatar.appendChild(el("span", "ch-logo-fallback", initials(item.n)));
+    if (item.o && isSafeHTTPS(item.o)) {
+      const img = document.createElement("img");
+      img.src = item.o;
+      img.alt = "";
+      img.loading = "lazy";
+      img.decoding = "async";
+      img.referrerPolicy = "no-referrer";
+      img.addEventListener("load", () => img.classList.add("is-loaded"));
+      img.addEventListener("error", () => img.remove());
+      avatar.appendChild(img);
+    }
+
+    const meta = el("div", "ch-meta");
+    const titleRow = el("div", "ch-title-row");
+    titleRow.appendChild(el("span", "ch-title", item.n));
+    if (item.q) titleRow.appendChild(el("span", "res-pill mono", item.q));
+    meta.appendChild(titleRow);
+
+    const subParts = [];
+    if ((item.l || []).length) subParts.push(item.l.join(", "));
+    if ((item.g || []).length) subParts.push(item.g[0]);
+    if ((item.a || []).length) subParts.push(`aka ${item.a.slice(0, 2).join(", ")}`);
+    meta.appendChild(el("div", "ch-sub", subParts.join(" · ") || item.i || "Unmapped stream"));
+
+    const badges = el("div", "builder-cat-badges");
+    if (item.c) badges.appendChild(el("span", "pill pill-dropped mono", item.c));
+    badges.appendChild(el("span", "pill pill-dropped tabular", `${item.s || 1} stream${(item.s || 1) > 1 ? "s" : ""}`));
+    (item.t || []).forEach(lbl => {
+      badges.appendChild(el("span", "pill pill-grace", lbl));
+    });
+    meta.appendChild(badges);
+
+    left.append(avatar, meta);
+
+    const actionBtn = el("button", `btn ${added ? "btn-secondary" : "btn-primary"}`, added ? "Added" : "+ Add");
+    actionBtn.type = "button";
+    actionBtn.addEventListener("click", () => toggleCatalogChannel(item));
+    card.append(left, actionBtn);
+    frag.appendChild(card);
+  }
+
+  results.appendChild(frag);
+  if (filtered.length > limit) {
+    moreWrap.classList.remove("hidden");
+    document.getElementById("builder-show-more-btn").textContent = `Show more (${filtered.length - limit} remaining)`;
+  }
+}
+
+function getStatusMapForPlaylist(plID) {
+  const map = new Map();
+  const st = (appState.customStatus?.playlists || []).find(p => p.id === plID);
+  if (!st) return map;
+  (st.channels || []).forEach(c => {
+    const key = c.channel_id ? `id:${c.channel_id}#${c.feed || ""}` : `url:${String(c.url || "").trim().toLowerCase()}`;
+    map.set(key, c);
+  });
+  return map;
+}
+
+function renderBuilderSelected() {
+  const titleEl = document.getElementById("builder-selected-title");
+  const summaryEl = document.getElementById("builder-selected-summary");
+  const listEl = document.getElementById("builder-selected-list");
+  const mobileCount = document.getElementById("builder-mobile-count");
+  const optFailover = document.getElementById("builder-opt-failover");
+  const optGroup = document.getElementById("builder-opt-group");
+  if (!listEl) return;
+
+  listEl.replaceChildren();
+  const active = getActiveCustomPlaylist();
+  if (!active) {
+    titleEl.textContent = "No list selected";
+    summaryEl.textContent = "Create a custom list to begin";
+    mobileCount.textContent = "0";
+    listEl.appendChild(el("div", "diag-row subcopy", "Click + New List above, then pick channels from the catalog."));
+    return;
+  }
+
+  const channels = active.channels || [];
+  mobileCount.textContent = String(channels.length);
+  titleEl.textContent = active.name;
+  optFailover.checked = Boolean(active.auto_failover);
+  optGroup.value = active.group_mode || "category";
+
+  const stObj = (appState.customStatus?.playlists || []).find(p => p.id === active.id);
+  summaryEl.textContent = stObj && active.host
+    ? `${channels.length} saved · ${stObj.working_count} working (${stObj.failed_count} failed)`
+    : `${channels.length} channel${channels.length === 1 ? "" : "s"} · ${active.host ? "pending sync" : "draft"}`;
+
+  if (!channels.length) {
+    listEl.appendChild(el("div", "diag-row subcopy", "No channels added yet. Click + Add on any search result."));
+    return;
+  }
+
+  const statusMap = getStatusMapForPlaylist(active.id);
+  const frag = document.createDocumentFragment();
+
+  channels.forEach((ref, idx) => {
+    const row = el("div", "builder-sel-row");
+    const meta = el("div", "builder-sel-meta");
+    const titleLine = el("div", "builder-sel-title");
+    titleLine.appendChild(el("span", "tab-num tabular", `${idx + 1}.`));
+    titleLine.appendChild(el("span", "builder-sel-name", ref.name || ref.channel_id || "Channel"));
+
+    const st = statusMap.get(channelRefKey(ref));
+    if (st) {
+      if (st.status === "live") {
+        titleLine.appendChild(el("span", "pill pill-healthy", st.backup_used ? "Backup" : "Live"));
+      } else if (st.status === "grace") {
+        titleLine.appendChild(el("span", "pill pill-grace", "Grace"));
+      } else if (st.status === "failed") {
+        titleLine.appendChild(el("span", "pill pill-dropped", st.failure_reason || "Failed"));
+      } else {
+        titleLine.appendChild(el("span", "pill pill-dropped", "Draft"));
+      }
+    } else {
+      titleLine.appendChild(el("span", "pill pill-dropped", active.host ? "Pending" : "Draft"));
+    }
+
+    meta.appendChild(titleLine);
+    const subParts = [];
+    if (ref.channel_id) subParts.push(ref.feed ? `${ref.channel_id}@${ref.feed}` : ref.channel_id);
+    if (st?.resolution) subParts.push(st.resolution);
+    if (subParts.length) meta.appendChild(el("div", "ch-sub mono", subParts.join(" · ")));
+
+    const actions = el("div", "builder-sel-actions");
+    const up = el("button", "builder-mini-btn", "↑");
+    up.type = "button";
+    up.title = "Move up";
+    up.disabled = idx === 0;
+    up.addEventListener("click", () => moveCustomChannel(idx, -1));
+
+    const down = el("button", "builder-mini-btn", "↓");
+    down.type = "button";
+    down.title = "Move down";
+    down.disabled = idx === channels.length - 1;
+    down.addEventListener("click", () => moveCustomChannel(idx, 1));
+
+    const rm = el("button", "builder-mini-btn", "×");
+    rm.type = "button";
+    rm.title = "Remove channel";
+    rm.addEventListener("click", () => {
+      active.channels.splice(idx, 1);
+      setCustomDirty(true);
+      renderBuilder();
+    });
+
+    actions.append(up, down, rm);
+    row.append(meta, actions);
+    frag.appendChild(row);
+  });
+
+  listEl.appendChild(frag);
+}
+
+function moveCustomChannel(idx, delta) {
+  const active = getActiveCustomPlaylist();
+  if (!active) return;
+  const target = idx + delta;
+  if (target < 0 || target >= active.channels.length) return;
+  const arr = active.channels;
+  [arr[idx], arr[target]] = [arr[target], arr[idx]];
+  setCustomDirty(true);
+  renderBuilderSelected();
+}
+
+function ensureActiveCustomPlaylist() {
+  let active = getActiveCustomPlaylist();
+  if (active) return active;
+  if (!appState.customCfg) appState.customCfg = { version: 1, playlists: [] };
+  const pl = {
+    id: uniqueCustomSlug("favorites"),
+    name: "Favorites",
+    host: false,
+    group_mode: "category",
+    auto_failover: true,
+    channels: [],
+  };
+  appState.customCfg.playlists.push(pl);
+  appState.activeCustomID = pl.id;
+  return pl;
+}
+
+function toggleCatalogChannel(item) {
+  const active = ensureActiveCustomPlaylist();
+  const key = catalogEntryKey(item);
+  const idx = (active.channels || []).findIndex(ref => channelRefKey(ref) === key);
+  if (idx >= 0) {
+    active.channels.splice(idx, 1);
+  } else {
+    if (active.channels.length >= 500) {
+      showToast("Max 500 channels per custom playlist");
+      return;
+    }
+    const ref = { name: item.n, fallback_url: item.u };
+    if (item.i) ref.channel_id = item.i;
+    if (item.f) ref.feed = item.f;
+    active.channels.push(ref);
+  }
+  setCustomDirty(true);
+  renderBuilder();
+}
+
+function buildCustomM3U(pl) {
+  const lines = ["#EXTM3U"];
+  const catalogByKey = new Map(appState.catalog.map(it => [catalogEntryKey(it), it]));
+  (pl.channels || []).forEach(ref => {
+    if (!ref.fallback_url || !isSafeHTTPorHTTPS(ref.fallback_url)) return;
+    const meta = catalogByKey.get(channelRefKey(ref));
+    let grp = pl.name;
+    if (pl.group_mode === "country") {
+      grp = meta?.c || "Global";
+    } else if (pl.group_mode === "category") {
+      grp = meta?.g?.[0] || "General";
+    }
+    const attrs = [];
+    if (ref.channel_id) attrs.push(`tvg-id="${ref.feed ? `${ref.channel_id}@${ref.feed}` : ref.channel_id}"`);
+    if (meta?.o && isSafeHTTPS(meta.o)) attrs.push(`tvg-logo="${meta.o}"`);
+    attrs.push(`group-title="${String(grp).replace(/"/g, "'")}"`);
+    const safeName = String(ref.name || ref.channel_id || "Channel").replace(/[\r\n]/g, " ");
+    lines.push(`#EXTINF:-1 ${attrs.join(" ")},${safeName}`);
+    lines.push(ref.fallback_url);
+  });
+  return lines.join("\n") + "\n";
+}
+
+async function commitCustomPlaylistsToGitHub() {
+  const pat = getPAT();
+  const slug = detectRepoSlug();
+  const branch = localStorage.getItem(STORAGE_BRANCH) || "main";
+  if (!pat || !/^[\w.-]+\/[\w.-]+$/.test(slug)) {
+    showToast("Connect your GitHub token & owner/repo first");
+    return;
+  }
+
+  for (const pl of appState.customCfg.playlists || []) {
+    if (!CUSTOM_SLUG_RE.test(pl.id)) {
+      showToast(`Invalid URL slug "${pl.id}" — use lowercase letters, numbers, and hyphens`);
+      return;
+    }
+    if (!pl.name.trim()) {
+      showToast("Every custom playlist must have a name");
+      return;
+    }
+  }
+
+  const btn = document.getElementById("builder-save-sync-btn");
+  btn.disabled = true;
+  try {
+    const apiBase = `https://api.github.com/repos/${slug}/contents/config/custom-playlists.json`;
+    const headers = {
+      Authorization: `Bearer ${pat}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+    };
+
+    let sha;
+    const getRes = await fetch(`${apiBase}?ref=${encodeURIComponent(branch)}`, { headers });
+    if (getRes.ok) {
+      const current = await getRes.json();
+      sha = current.sha;
+    } else if (getRes.status !== 404) {
+      throw new Error(`GitHub read failed (${getRes.status})`);
+    }
+
+    const body = {
+      message: "chore: update custom playlists via StreamSync builder",
+      content: encodeBase64UTF8(JSON.stringify(appState.customCfg, null, 2) + "\n"),
+      branch,
+    };
+    if (sha) body.sha = sha;
+
+    const putRes = await fetch(apiBase, {
+      method: "PUT",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!putRes.ok) throw new Error(`GitHub save failed (${putRes.status})`);
+
+    localStorage.removeItem(STORAGE_CUSTOM_DRAFTS);
+    setCustomDirty(false);
+    showToast("Saved config/custom-playlists.json — rebuild started");
+    setSyncUI(true, "Rebuild queued in GitHub Actions…");
+    pollGitHubWorkflow(slug, pat);
+  } catch (err) {
+    showToast(err.message || "Failed to save custom playlists");
+  } finally {
+    btn.disabled = !getPAT();
+  }
+}
+
+function bindBuilderEvents() {
+  document.getElementById("builder-new-list-btn").addEventListener("click", () => {
+    if ((appState.customCfg.playlists || []).length >= 20) {
+      showToast("Max 20 custom playlists reached");
+      return;
+    }
+    const name = `Custom List ${(appState.customCfg.playlists || []).length + 1}`;
+    const pl = {
+      id: uniqueCustomSlug(name),
+      name,
+      host: false,
+      group_mode: "category",
+      auto_failover: true,
+      channels: [],
+    };
+    appState.customCfg.playlists.push(pl);
+    appState.activeCustomID = pl.id;
+    setCustomDirty(true);
+    renderBuilder();
+    document.getElementById("builder-list-name").focus();
+    document.getElementById("builder-list-name").select();
+  });
+
+  document.getElementById("builder-list-name").addEventListener("input", e => {
+    const active = getActiveCustomPlaylist();
+    if (!active) return;
+    active.name = e.target.value;
+    setCustomDirty(true);
+    renderBuilderSelected();
+    const activePill = document.querySelector(".builder-pl-pill.active span:nth-child(2)");
+    if (activePill) activePill.textContent = active.name || "Untitled";
+  });
+
+  document.getElementById("builder-list-slug").addEventListener("change", e => {
+    const active = getActiveCustomPlaylist();
+    if (!active) return;
+    const candidate = slugifyName(e.target.value);
+    if (!CUSTOM_SLUG_RE.test(candidate)) {
+      showToast("Slug must be lowercase letters, numbers, and hyphens");
+      e.target.value = active.id;
+      return;
+    }
+    const dup = appState.customCfg.playlists.some(p => p !== active && p.id === candidate);
+    if (dup) {
+      showToast(`Slug "${candidate}" is already used`);
+      e.target.value = active.id;
+      return;
+    }
+    active.id = candidate;
+    appState.activeCustomID = candidate;
+    setCustomDirty(true);
+    renderBuilderPlaylistBar();
+  });
+
+  document.getElementById("builder-list-host").addEventListener("change", e => {
+    const active = getActiveCustomPlaylist();
+    if (!active) return;
+    active.host = e.target.checked;
+    setCustomDirty(true);
+    renderBuilderPlaylistBar();
+    renderBuilderSelected();
+    document.getElementById("tab-count-builder").textContent = String(appState.customCfg.playlists.filter(p => p.host).length);
+  });
+
+  document.getElementById("builder-copy-url-btn").addEventListener("click", async () => {
+    const active = getActiveCustomPlaylist();
+    if (!active || !active.host) return;
+    try {
+      await navigator.clipboard.writeText(getCustomPublicURL(active.id));
+      showToast(`Copied custom/${active.id}.m3u URL`);
+    } catch {
+      showToast("Copy failed — copy URL shown above");
+    }
+  });
+
+  document.getElementById("builder-delete-list-btn").addEventListener("click", () => {
+    const active = getActiveCustomPlaylist();
+    if (!active) return;
+    const idx = appState.customCfg.playlists.indexOf(active);
+    if (idx < 0) return;
+    appState.customCfg.playlists.splice(idx, 1);
+    appState.activeCustomID = appState.customCfg.playlists[0]?.id || null;
+    setCustomDirty(true);
+    renderBuilder();
+    showToast(`Deleted "${active.name}"`);
+  });
+
+  document.getElementById("builder-search").addEventListener("input", e => {
+    appState.builderSearch = e.target.value;
+    appState.builderLimit = CATALOG_RENDER_CAP;
+    renderBuilderCatalog();
+  });
+  document.getElementById("builder-country-filter").addEventListener("change", e => {
+    appState.builderCountry = e.target.value;
+    appState.builderLimit = CATALOG_RENDER_CAP;
+    renderBuilderCatalog();
+  });
+  document.getElementById("builder-lang-filter").addEventListener("change", e => {
+    appState.builderLang = e.target.value;
+    appState.builderLimit = CATALOG_RENDER_CAP;
+    renderBuilderCatalog();
+  });
+  document.getElementById("builder-category-filter").addEventListener("change", e => {
+    appState.builderCategory = e.target.value;
+    appState.builderLimit = CATALOG_RENDER_CAP;
+    renderBuilderCatalog();
+  });
+  document.getElementById("builder-hide-not247").addEventListener("change", e => {
+    appState.builderHideNot247 = e.target.checked;
+    appState.builderLimit = CATALOG_RENDER_CAP;
+    renderBuilderCatalog();
+  });
+  document.getElementById("builder-show-more-btn").addEventListener("click", () => {
+    appState.builderLimit += CATALOG_RENDER_CAP;
+    renderBuilderCatalog();
+  });
+
+  document.getElementById("builder-opt-failover").addEventListener("change", e => {
+    const active = getActiveCustomPlaylist();
+    if (!active) return;
+    active.auto_failover = e.target.checked;
+    setCustomDirty(true);
+  });
+  document.getElementById("builder-opt-group").addEventListener("change", e => {
+    const active = getActiveCustomPlaylist();
+    if (!active) return;
+    active.group_mode = e.target.value;
+    setCustomDirty(true);
+  });
+
+  document.getElementById("builder-clear-list-btn").addEventListener("click", () => {
+    const active = getActiveCustomPlaylist();
+    if (!active) return;
+    active.channels = [];
+    setCustomDirty(true);
+    renderBuilder();
+  });
+
+  document.getElementById("builder-download-m3u-btn").addEventListener("click", () => {
+    const active = getActiveCustomPlaylist();
+    if (!active || !(active.channels || []).length) {
+      showToast("Add at least 1 channel first");
+      return;
+    }
+    triggerDownload(`${active.id}.m3u`, buildCustomM3U(active), "audio/x-mpegurl;charset=utf-8");
+    showToast(`Downloaded ${active.id}.m3u (unverified)`);
+  });
+
+  document.getElementById("builder-download-json-btn").addEventListener("click", () => {
+    triggerDownload("custom-playlists.json", JSON.stringify(appState.customCfg, null, 2) + "\n", "application/json");
+    showToast("Downloaded custom-playlists.json");
+  });
+
+  document.getElementById("builder-save-sync-btn").addEventListener("click", commitCustomPlaylistsToGitHub);
+
+  const viewCatBtn = document.getElementById("builder-view-catalog-btn");
+  const viewListBtn = document.getElementById("builder-view-list-btn");
+  const catPane = document.getElementById("builder-catalog-pane");
+  const listPane = document.getElementById("builder-list-pane");
+
+  viewCatBtn.addEventListener("click", () => {
+    appState.builderMobileView = "catalog";
+    viewCatBtn.classList.add("active");
+    viewListBtn.classList.remove("active");
+    catPane.classList.remove("hidden-mobile");
+    listPane.classList.add("hidden-mobile");
+  });
+  viewListBtn.addEventListener("click", () => {
+    appState.builderMobileView = "list";
+    viewListBtn.classList.add("active");
+    viewCatBtn.classList.remove("active");
+    listPane.classList.remove("hidden-mobile");
+    catPane.classList.add("hidden-mobile");
   });
 }
 

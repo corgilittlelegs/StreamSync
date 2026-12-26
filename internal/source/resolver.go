@@ -184,6 +184,8 @@ func writeCache(path string, data []byte) error {
 type apiChannel struct {
 	ID         string   `json:"id"`
 	Name       string   `json:"name"`
+	AltNames   []string `json:"alt_names"`
+	Country    string   `json:"country"`
 	Categories []string `json:"categories"`
 	IsNSFW     bool     `json:"is_nsfw"`
 	Closed     *string  `json:"closed"`
