@@ -31,11 +31,26 @@ func TestBuildSearchCatalogFiltersAndRanks(t *testing.T) {
 			{Channel: "News.in", Feed: "HD", InUse: true, URL: "https://img.example.com/news.png"},
 			{Channel: "News.in", Feed: "HD", InUse: true, URL: "http://insecure.example.com/news.png"},
 		},
+		Countries: []apiCountry{
+			{Code: "IN", Name: "India"},
+			{Code: "ZZ", Name: "Unused Country"},
+		},
+		Languages: []apiLanguage{
+			{Code: "hin", Name: "Hindi"},
+			{Code: "pan", Name: "Punjabi"},
+			{Code: "zzz", Name: "Unused Lang"},
+		},
 	}
 
 	cat := ds.BuildSearchCatalog()
 	if cat.Count != 2 || len(cat.Items) != 2 {
 		t.Fatalf("expected 2 catalog entries (News.in + Unmapped Live), got %d: %+v", cat.Count, cat.Items)
+	}
+	if cat.Countries["IN"] != "India" || len(cat.Countries) != 1 {
+		t.Fatalf("expected only used country India, got %+v", cat.Countries)
+	}
+	if cat.Languages["hin"] != "Hindi" || cat.Languages["pan"] != "Punjabi" || len(cat.Languages) != 2 {
+		t.Fatalf("expected only used languages hin/pan, got %+v", cat.Languages)
 	}
 
 	news := cat.Items[0]

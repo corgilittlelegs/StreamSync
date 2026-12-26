@@ -18,6 +18,8 @@ const appState = {
   customDirty: false,
   activeCustomID: null,
   catalog: [],
+  countryNames: {},
+  languageNames: {},
   catalogLoaded: false,
   catalogLoading: false,
   catalogError: "",
@@ -1145,6 +1147,34 @@ function catalogEntryKey(item) {
   return `url:${String(item.u || "").trim().toLowerCase()}`;
 }
 
+let regionDisplay;
+try {
+  regionDisplay = new Intl.DisplayNames(["en"], { type: "region" });
+} catch {
+  regionDisplay = null;
+}
+
+function getCountryLabel(code) {
+  if (!code) return "";
+  const upper = String(code).toUpperCase();
+  if (appState.countryNames[upper]) return appState.countryNames[upper];
+  if (regionDisplay) {
+    try {
+      const label = regionDisplay.of(upper);
+      if (label && label !== upper) return label;
+    } catch {
+      // ignore invalid region code
+    }
+  }
+  return upper;
+}
+
+function getLanguageLabel(code) {
+  if (!code) return "";
+  const lower = String(code).toLowerCase();
+  return appState.languageNames[lower] || lower.toUpperCase();
+}
+
 async function loadCatalog() {
   appState.catalogLoading = true;
   appState.catalogError = "";
@@ -1154,6 +1184,8 @@ async function loadCatalog() {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     appState.catalog = Array.isArray(data.items) ? data.items : [];
+    appState.countryNames = data.countries && typeof data.countries === "object" ? data.countries : {};
+    appState.languageNames = data.languages && typeof data.languages === "object" ? data.languages : {};
     appState.catalogMeta = { count: data.count || appState.catalog.length, updated_at: data.updated_at };
     appState.catalogLoaded = true;
     populateBuilderFilters();
@@ -1174,7 +1206,7 @@ function populateBuilderFilters() {
     (item.l || []).forEach(l => langs.add(l));
     (item.g || []).forEach(g => cats.add(g));
   }
-  const fill = (id, allLabel, values) => {
+  const fill = (id, allLabel, values, labelFn) => {
     const sel = document.getElementById(id);
     if (!sel) return;
     const prev = sel.value;
@@ -1182,15 +1214,18 @@ function populateBuilderFilters() {
     const first = el("option", "", allLabel);
     first.value = "All";
     sel.appendChild(first);
-    [...values].sort().forEach(v => {
-      const opt = el("option", "", v);
-      opt.value = v;
-      sel.appendChild(opt);
-    });
+    [...values]
+      .map(v => ({ value: v, label: labelFn ? labelFn(v) : v }))
+      .sort((a, b) => a.label.localeCompare(b.label))
+      .forEach(({ value, label }) => {
+        const opt = el("option", "", label);
+        opt.value = value;
+        sel.appendChild(opt);
+      });
     sel.value = values.has(prev) ? prev : "All";
   };
-  fill("builder-country-filter", "All Countries", countries);
-  fill("builder-lang-filter", "All Languages", langs);
+  fill("builder-country-filter", "All Countries", countries, getCountryLabel);
+  fill("builder-lang-filter", "All Languages", langs, getLanguageLabel);
   fill("builder-category-filter", "All Categories", cats);
 }
 
@@ -1292,7 +1327,16 @@ function renderBuilderCatalog() {
     if (appState.builderCategory !== "All" && !(item.g || []).includes(appState.builderCategory)) return false;
     if (appState.builderHideNot247 && (item.t || []).some(t => t.toLowerCase() === "not 24/7")) return false;
     if (q) {
-      const hay = [item.n, ...(item.a || []), item.i, item.c, ...(item.l || []), ...(item.g || [])]
+      const hay = [
+        item.n,
+        ...(item.a || []),
+        item.i,
+        item.c,
+        getCountryLabel(item.c),
+        ...(item.l || []),
+        ...(item.l || []).map(getLanguageLabel),
+        ...(item.g || []),
+      ]
         .filter(Boolean)
         .join(" ")
         .toLowerCase();
@@ -1350,13 +1394,13 @@ function renderBuilderCatalog() {
     meta.appendChild(titleRow);
 
     const subParts = [];
-    if ((item.l || []).length) subParts.push(item.l.join(", "));
+    if ((item.l || []).length) subParts.push(item.l.map(getLanguageLabel).join(", "));
     if ((item.g || []).length) subParts.push(item.g[0]);
     if ((item.a || []).length) subParts.push(`aka ${item.a.slice(0, 2).join(", ")}`);
     meta.appendChild(el("div", "ch-sub", subParts.join(" · ") || item.i || "Unmapped stream"));
 
     const badges = el("div", "builder-cat-badges");
-    if (item.c) badges.appendChild(el("span", "pill pill-dropped mono", item.c));
+    if (item.c) badges.appendChild(el("span", "pill pill-dropped", getCountryLabel(item.c)));
     badges.appendChild(el("span", "pill pill-dropped tabular", `${item.s || 1} stream${(item.s || 1) > 1 ? "s" : ""}`));
     (item.t || []).forEach(lbl => {
       badges.appendChild(el("span", "pill pill-grace", lbl));
@@ -1542,7 +1586,7 @@ function buildCustomM3U(pl) {
     const meta = catalogByKey.get(channelRefKey(ref));
     let grp = pl.name;
     if (pl.group_mode === "country") {
-      grp = meta?.c || "Global";
+      grp = getCountryLabel(meta?.c) || "Global";
     } else if (pl.group_mode === "category") {
       grp = meta?.g?.[0] || "General";
     }

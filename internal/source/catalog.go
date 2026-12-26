@@ -25,7 +25,22 @@ const (
 	DefaultIPTVOrgStreamsURL = "https://iptv-org.github.io/api/streams.json"
 	// DefaultIPTVOrgLogosURL is the public iptv-org logos catalog endpoint.
 	DefaultIPTVOrgLogosURL = "https://iptv-org.github.io/api/logos.json"
+	// DefaultIPTVOrgCountriesURL is the public iptv-org countries lookup endpoint.
+	DefaultIPTVOrgCountriesURL = "https://iptv-org.github.io/api/countries.json"
+	// DefaultIPTVOrgLanguagesURL is the public iptv-org languages lookup endpoint.
+	DefaultIPTVOrgLanguagesURL = "https://iptv-org.github.io/api/languages.json"
 )
+
+type apiCountry struct {
+	Code string `json:"code"`
+	Name string `json:"name"`
+	Flag string `json:"flag"`
+}
+
+type apiLanguage struct {
+	Code string `json:"code"`
+	Name string `json:"name"`
+}
 
 // DefaultIPTVOrgAPIConfig returns the default structured iptv-org JSON API endpoints.
 func DefaultIPTVOrgAPIConfig() config.FallbackAPICfg {
@@ -44,20 +59,26 @@ type IPTVOrgDataset struct {
 	Feeds     []apiFeed
 	Streams   []apiStream
 	Logos     []apiLogo
+	Countries []apiCountry
+	Languages []apiLanguage
 
-	chanByID  map[string]apiChannel
-	feedLangs map[string][]string // key: channel#feed
-	mainLangs map[string][]string // key: channel
-	logoByKey map[string]string   // key: channel#feed or channel
-	streamsBy map[string][]apiStream
-	streamsCh map[string][]apiStream
+	chanByID     map[string]apiChannel
+	feedLangs    map[string][]string // key: channel#feed
+	mainLangs    map[string][]string // key: channel
+	logoByKey    map[string]string   // key: channel#feed or channel
+	countryNames map[string]string   // key: UPPER ISO alpha-2
+	langNames    map[string]string   // key: lower ISO 639-3
+	streamsBy    map[string][]apiStream
+	streamsCh    map[string][]apiStream
 }
 
 // CatalogPayload is the compact unverified searchable catalog served to the frontend.
 type CatalogPayload struct {
-	UpdatedAt time.Time      `json:"updated_at"`
-	Count     int            `json:"count"`
-	Items     []CatalogEntry `json:"items"`
+	UpdatedAt time.Time         `json:"updated_at"`
+	Count     int               `json:"count"`
+	Countries map[string]string `json:"countries,omitempty"`
+	Languages map[string]string `json:"languages,omitempty"`
+	Items     []CatalogEntry    `json:"items"`
 }
 
 // CatalogEntry uses short JSON keys to minimize payload size for the browser search index.
@@ -119,6 +140,9 @@ func LoadIPTVOrgDataset(ctx context.Context, settings config.Settings, apiCfg co
 		// Logos are optional enhancement; continue cleanly if logos.json fails.
 		_ = fetchJSON(ctx, client, apiCfg.LogosURL, maxBytes, &ds.Logos)
 	}
+	// Human-readable country and language lookup tables (tiny, optional fallback).
+	_ = fetchJSON(ctx, client, DefaultIPTVOrgCountriesURL, maxBytes, &ds.Countries)
+	_ = fetchJSON(ctx, client, DefaultIPTVOrgLanguagesURL, maxBytes, &ds.Languages)
 	ds.buildIndexes()
 	return ds, nil
 }
@@ -159,6 +183,24 @@ func (ds *IPTVOrgDataset) buildIndexes() {
 		}
 		if _, ok := ds.logoByKey[l.Channel]; !ok {
 			ds.logoByKey[l.Channel] = l.URL
+		}
+	}
+
+	ds.countryNames = make(map[string]string, len(ds.Countries))
+	for _, c := range ds.Countries {
+		code := strings.ToUpper(strings.TrimSpace(c.Code))
+		name := security.SanitizeText(c.Name)
+		if code != "" && name != "" {
+			ds.countryNames[code] = name
+		}
+	}
+
+	ds.langNames = make(map[string]string, len(ds.Languages))
+	for _, l := range ds.Languages {
+		code := strings.ToLower(strings.TrimSpace(l.Code))
+		name := security.SanitizeText(l.Name)
+		if code != "" && name != "" {
+			ds.langNames[code] = name
 		}
 	}
 
@@ -290,9 +332,26 @@ func (ds *IPTVOrgDataset) BuildSearchCatalog() CatalogPayload {
 		return items[i].ID < items[j].ID
 	})
 
+	usedCountries := make(map[string]string)
+	usedLanguages := make(map[string]string)
+	for _, it := range items {
+		if it.Country != "" {
+			if name, ok := ds.countryNames[it.Country]; ok {
+				usedCountries[it.Country] = name
+			}
+		}
+		for _, code := range it.Languages {
+			if name, ok := ds.langNames[code]; ok {
+				usedLanguages[code] = name
+			}
+		}
+	}
+
 	return CatalogPayload{
 		UpdatedAt: ds.FetchedAt,
 		Count:     len(items),
+		Countries: usedCountries,
+		Languages: usedLanguages,
 		Items:     items,
 	}
 }

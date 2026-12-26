@@ -1226,6 +1226,11 @@ h2 {
   padding: 12px;
 }
 
+.builder-toolbar .select {
+  max-width: 100%;
+  min-width: 0;
+}
+
 .builder-cat-card {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-hairline);
