@@ -264,7 +264,8 @@ func FormatM3U(channels []Channel, epgURLs []string, headerFormat string) string
 			}
 		}
 		if len(cleanEPG) > 0 {
-			b.WriteString(fmt.Sprintf(`#EXTM3U x-tvg-url="%s"`, strings.Join(cleanEPG, ",")))
+			joined := strings.Join(cleanEPG, ",")
+			b.WriteString(fmt.Sprintf(`#EXTM3U x-tvg-url="%s" url-tvg="%s"`, joined, joined))
 			b.WriteByte('\n')
 		} else {
 			b.WriteString("#EXTM3U\n")

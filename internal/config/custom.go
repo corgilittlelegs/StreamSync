@@ -34,10 +34,11 @@ type CustomPlaylist struct {
 	Channels     []CustomChannelRef `json:"channels"`
 }
 
-// CustomChannelRef references an iptv-org channel/feed with an optional fallback URL.
+// CustomChannelRef references an iptv-org channel/feed with an optional fallback URL or EPG ID override.
 type CustomChannelRef struct {
 	ChannelID   string `json:"channel_id,omitempty"`
 	Feed        string `json:"feed,omitempty"`
+	EPGID       string `json:"epg_id,omitempty"`
 	Name        string `json:"name,omitempty"`
 	FallbackURL string `json:"fallback_url,omitempty"`
 }

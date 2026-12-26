@@ -414,9 +414,12 @@ func ResolveCustomCandidates(pl config.CustomPlaylist, ds *IPTVOrgDataset) []Cus
 		}
 		groupName := customGroupName(pl, cat, country)
 
-		tvgID := ref.ChannelID
-		if tvgID != "" && ref.Feed != "" {
-			tvgID = tvgID + "@" + ref.Feed
+		tvgID := strings.TrimSpace(ref.EPGID)
+		if tvgID == "" {
+			tvgID = ref.ChannelID
+			if tvgID != "" && ref.Feed != "" {
+				tvgID = tvgID + "@" + ref.Feed
+			}
 		}
 
 		seenURLs := make(map[string]struct{})

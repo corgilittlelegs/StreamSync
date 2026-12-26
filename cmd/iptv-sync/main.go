@@ -16,6 +16,7 @@ import (
 
 	"github.com/streamsync/iptv/internal/checker"
 	"github.com/streamsync/iptv/internal/config"
+	"github.com/streamsync/iptv/internal/epg"
 	"github.com/streamsync/iptv/internal/m3u"
 	"github.com/streamsync/iptv/internal/security"
 	"github.com/streamsync/iptv/internal/source"
@@ -36,6 +37,7 @@ type StatusPayload struct {
 	LanguageCounts  map[string]int            `json:"language_counts"`
 	FailureCounts   map[string]int            `json:"failure_counts"`
 	Diagnostics     []DiagnosticItem          `json:"diagnostics"`
+	EPG             *epg.Status               `json:"epg,omitempty"`
 }
 
 type DiagnosticItem struct {
@@ -71,10 +73,25 @@ func main() {
 	stateFile := flag.String("state-file", "cache/state.json", "path to flap-protection state file")
 	skipFFprobe := flag.Bool("skip-ffprobe", false, "skip Stage 2 ffprobe verification")
 	skipCatalog := flag.Bool("skip-catalog", false, "skip fetching iptv-org catalog index")
+	skipEPG := flag.Bool("skip-epg", false, "skip EPG planning and merging")
+	epgPlanOut := flag.String("epg-plan-out", "", "write targeted EPG plan JSON for scripts/grab-epg.mjs")
+	epgFinalize := flag.Bool("epg-finalize", false, "merge grabbed XMLTV files and fallback mirrors into dist/epg.xml.gz")
+	epgReport := flag.String("epg-report", "cache/epg-grab-report.json", "path to JSON grab report from scripts/grab-epg.mjs")
 	force := flag.Bool("force", false, "override sanity gate and overwrite playlist.m3u")
 	flag.Parse()
 
 	started := time.Now()
+
+	epgCfg, err := config.LoadEPGConfig(filepath.Join(*configDir, "epg.json"))
+	if err != nil {
+		log.Fatalf("load epg.json: %v", err)
+	}
+	publicEPGURL := epgCfg.PublicEPGURL(os.Getenv("GITHUB_REPOSITORY"))
+
+	if *epgFinalize {
+		runEPGFinalize(epgCfg, *cacheDir, *outDir, *epgReport, publicEPGURL)
+		return
+	}
 
 	sourcesCfg, err := config.LoadSources(filepath.Join(*configDir, "sources.json"))
 	if err != nil {
@@ -102,7 +119,12 @@ func main() {
 	}
 
 	candidates, parsedEPGs := m3u.NormalizeAndMerge(batches, sourcesCfg.BlocklistURL)
-	allEPGs := mergeStrings(sourcesCfg.EPGURLs, parsedEPGs)
+	var allEPGs []string
+	if publicEPGURL != "" && epgCfg.Enabled && !*skipEPG {
+		allEPGs = []string{publicEPGURL}
+	} else {
+		allEPGs = mergeStrings(sourcesCfg.EPGURLs, parsedEPGs)
+	}
 	log.Printf("resolved %d unique candidate channels across %d enabled sources", len(candidates), len(batches))
 
 	prevState, err := state.Load(*stateFile)
@@ -204,6 +226,46 @@ func main() {
 		}
 	}
 
+	// Build targeted EPG plan across main active + all hosted custom playlists.
+	if *epgPlanOut != "" && epgCfg.Enabled && !*skipEPG {
+		var customActive []m3u.Channel
+		for _, pl := range customPayload.Playlists {
+			if !pl.Host {
+				continue
+			}
+			for _, ch := range pl.Channels {
+				if ch.Status != "live" && ch.Status != "grace" {
+					continue
+				}
+				tvgID := ch.EPGID
+				if tvgID == "" && ch.ChannelID != "" {
+					tvgID = ch.ChannelID
+					if ch.Feed != "" {
+						tvgID = tvgID + "@" + ch.Feed
+					}
+				}
+				customActive = append(customActive, m3u.Channel{
+					Name:  ch.Name,
+					TVGID: tvgID,
+					Logo:  ch.Logo,
+				})
+			}
+		}
+		activeEPG := epg.CollectActiveChannels(outcome.Active, customActive)
+		guides, gErr := epg.FetchGuides(ctx, epgCfg.GuidesURL, settings.SourceFetchTimeoutSec)
+		if gErr != nil {
+			log.Printf("warning: fetch guides.json for EPG plan: %v", gErr)
+		}
+		plan := epg.BuildPlan(time.Now().UTC(), activeEPG, guides, epgCfg)
+		if pBytes, err := json.MarshalIndent(plan, "", "  "); err == nil {
+			if err := state.WriteFileAtomic(*epgPlanOut, pBytes); err != nil {
+				log.Printf("warning: write EPG plan: %v", err)
+			} else {
+				log.Printf("wrote EPG plan: %d/%d active channels matched across %d sites", plan.MatchedCount, plan.TotalActive, len(plan.SiteOrder))
+			}
+		}
+	}
+
 	// Build compact frontend JSON payloads.
 	pubChannels := make([]PublicChannel, 0, len(outcome.Active))
 	langCounts := make(map[string]int)
@@ -283,6 +345,46 @@ func main() {
 		time.Since(started).Round(time.Millisecond),
 		len(outcome.Active), outcome.LiveCount, outcome.GraceCount,
 		outcome.FailedCount, failureCounts["geo_blocked"])
+}
+
+func runEPGFinalize(epgCfg config.EPGConfig, cacheDir, outDir, reportPath, publicEPGURL string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+
+	planPath := filepath.Join(cacheDir, "epg-plan.json")
+	var plan epg.Plan
+	if data, err := os.ReadFile(filepath.Clean(planPath)); err != nil {
+		log.Printf("warning: read EPG plan %s: %v", planPath, err)
+	} else if err := json.Unmarshal(data, &plan); err != nil {
+		log.Printf("warning: parse EPG plan: %v", err)
+	}
+
+	var grabRep epg.GrabReport
+	if data, err := os.ReadFile(filepath.Clean(reportPath)); err == nil {
+		_ = json.Unmarshal(data, &grabRep)
+	}
+
+	outGZ := filepath.Join(outDir, "epg.xml.gz")
+	cacheGZ := filepath.Join(cacheDir, "epg.xml.gz")
+	epgStatus, err := epg.MergeXMLTV(ctx, plan.ActiveChannels, grabRep, epgCfg.FallbackXMLTVURLs, epgCfg.MaxFallbackBytes, outGZ, cacheGZ, publicEPGURL)
+	if err != nil {
+		log.Printf("warning: merge EPG: %v", err)
+		epgStatus.Warning = err.Error()
+	}
+
+	statusPath := filepath.Join(outDir, "data", "status.json")
+	if raw, err := os.ReadFile(statusPath); err == nil {
+		var status StatusPayload
+		if err := json.Unmarshal(raw, &status); err == nil {
+			status.EPG = &epgStatus
+			if updated, err := json.MarshalIndent(status, "", "  "); err == nil {
+				_ = state.WriteFileAtomic(statusPath, updated)
+			}
+		}
+	}
+
+	log.Printf("EPG finalized: %d/%d channels (%d%%), %d programmes",
+		epgStatus.MatchedChannels, epgStatus.TotalChannels, epgStatus.CoveragePct, epgStatus.ProgrammeCount)
 }
 
 func countExistingChannels(path string) int {

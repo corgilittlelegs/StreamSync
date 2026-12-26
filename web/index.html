@@ -286,6 +286,24 @@
           </div>
         </div>
 
+        <div id="epg-health-card" class="card stack-sm hidden">
+          <div class="builder-top-head">
+            <div class="stack-xs">
+              <div class="row-gap">
+                <span class="card-title">EPG Guide Health</span>
+                <span id="epg-coverage-pill" class="pill pill-healthy tabular">0%</span>
+                <span id="epg-warning-pill" class="pill pill-grace hidden">Cached Fallback</span>
+              </div>
+              <p id="epg-meta-line" class="subcopy tabular">Waiting for EPG sync…</p>
+            </div>
+            <div class="url-bar epg-url-bar">
+              <span id="epg-url-text" class="mono url-text">epg.xml.gz</span>
+              <button id="copy-epg-url-btn" type="button" class="btn btn-secondary">Copy EPG</button>
+            </div>
+          </div>
+          <div id="epg-sites-row" class="source-health-row"></div>
+        </div>
+
         <div id="source-health-row" class="source-health-row"></div>
         <div id="diag-groups" class="stack-sm"></div>
       </section>

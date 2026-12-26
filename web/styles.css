@@ -804,6 +804,12 @@ h2 {
   gap: 8px;
 }
 
+.epg-url-bar {
+  width: auto;
+  max-width: 100%;
+  margin-left: 0;
+}
+
 .diag-group {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-hairline);

@@ -12,6 +12,7 @@ on:
       - 'cmd/**'
       - 'internal/**'
       - 'web/**'
+      - 'scripts/**'
       - 'go.mod'
       - '.github/workflows/sync.yml'
   workflow_dispatch:
@@ -44,6 +45,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
       - name: Restore state and fallback cache
         uses: actions/cache@v4
         with:
@@ -59,7 +65,26 @@ jobs:
         run: go test -race ./...
 
       - name: Validate playlists and build site
-        run: go run ./cmd/iptv-sync --out-dir ./dist
+        run: go run ./cmd/iptv-sync --out-dir ./dist --epg-plan-out ./cache/epg-plan.json
+
+      - name: Cache iptv-org/epg grabber
+        id: epg-cache
+        uses: actions/cache@v4
+        with:
+          path: .epg-grabber
+          key: iptv-org-epg-v1
+
+      - name: Install iptv-org/epg grabber
+        if: steps.epg-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 -b master https://github.com/iptv-org/epg.git .epg-grabber
+          cd .epg-grabber && (npm ci || npm install)
+
+      - name: Grab targeted EPG with geo-block failover
+        run: node scripts/grab-epg.mjs cache/epg-plan.json cache/epg-grab-report.json
+
+      - name: Merge EPG and fallback XMLTV mirrors
+        run: go run ./cmd/iptv-sync --epg-finalize --out-dir ./dist --epg-report ./cache/epg-grab-report.json
 
       - name: Setup GitHub Pages
         uses: actions/configure-pages@v5

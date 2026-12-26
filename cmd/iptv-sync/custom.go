@@ -20,6 +20,7 @@ import (
 type CustomChannelStatus struct {
 	ChannelID     string `json:"channel_id,omitempty"`
 	Feed          string `json:"feed,omitempty"`
+	EPGID         string `json:"epg_id,omitempty"`
 	Name          string `json:"name"`
 	Group         string `json:"group,omitempty"`
 	URL           string `json:"url,omitempty"`
@@ -258,6 +259,7 @@ func processCustomPlaylists(
 				st.Channels = append(st.Channels, CustomChannelStatus{
 					ChannelID:     grp.Ref.ChannelID,
 					Feed:          grp.Ref.Feed,
+					EPGID:         winner.TVGID,
 					Name:          winner.Name,
 					Group:         winner.Group,
 					URL:           safeURL,

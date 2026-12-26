@@ -1,0 +1,24 @@
+{
+  "enabled": true,
+  "days": 2,
+  "max_sites": 8,
+  "site_timeout_sec": 90,
+  "probe_timeout_sec": 10,
+  "max_fallback_bytes": 52428800,
+  "guides_url": "https://iptv-org.github.io/api/guides.json",
+  "preferred_sites": [
+    "tataplay.com",
+    "dishtv.in",
+    "airtelxstream.in",
+    "zee5.com",
+    "i.mjh.nz",
+    "mytelly.co.uk",
+    "sky.com",
+    "tvpassport.com"
+  ],
+  "fallback_xmltv_urls": [
+    "https://epg.kanya.io/us/guide.xml.gz",
+    "https://broadcastatlas.com/guide.xml.gz"
+  ],
+  "public_base_url": ""
+}

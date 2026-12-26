@@ -543,6 +543,41 @@ function renderDiagnostics() {
   const st = appState.status;
   const diags = st?.diagnostics || [];
 
+  const epgCard = document.getElementById("epg-health-card");
+  if (epgCard) {
+    const epg = st?.epg;
+    if (epg) {
+      epgCard.classList.remove("hidden");
+      const covPill = document.getElementById("epg-coverage-pill");
+      covPill.textContent = `${epg.coverage_pct || 0}% coverage`;
+      covPill.className = `pill tabular ${(epg.coverage_pct || 0) >= 40 ? "pill-healthy" : "pill-grace"}`;
+
+      const warnPill = document.getElementById("epg-warning-pill");
+      warnPill.classList.toggle("hidden", !epg.warning);
+      if (epg.warning) warnPill.title = epg.warning;
+
+      document.getElementById("epg-meta-line").textContent =
+        `${epg.matched_channels || 0}/${epg.total_channels || 0} active channels (main + hosted custom) · ${epg.programme_count || 0} programmes · ${formatRelative(epg.updated_at)}`;
+      document.getElementById("epg-url-text").textContent = epg.url || new URL("epg.xml.gz", window.location.href).href;
+
+      const sitesRow = document.getElementById("epg-sites-row");
+      sitesRow.replaceChildren();
+      (epg.sites || []).forEach(s => {
+        const cls = s.status === "ok"
+          ? "pill-healthy"
+          : (s.status === "geo_blocked" || s.status === "error" || s.status === "fallback" ? "pill-grace" : "pill-dropped");
+        const label = s.status === "ok"
+          ? `${s.site}: ${s.channels} ch`
+          : `${s.site}: ${s.status}${s.channels ? ` (${s.channels} ch)` : ""}`;
+        const pill = el("span", `pill mono ${cls}`, label);
+        if (s.detail) pill.title = s.detail;
+        sitesRow.appendChild(pill);
+      });
+    } else {
+      epgCard.classList.add("hidden");
+    }
+  }
+
   const healthRow = document.getElementById("source-health-row");
   healthRow.replaceChildren();
   (st?.sources || []).forEach(src => {
@@ -897,6 +932,19 @@ function bindEvents() {
       showToast("Copy failed — copy the link shown in the header");
     }
   });
+
+  const copyEPGBtn = document.getElementById("copy-epg-url-btn");
+  if (copyEPGBtn) {
+    copyEPGBtn.addEventListener("click", async () => {
+      const target = document.getElementById("epg-url-text")?.textContent || new URL("epg.xml.gz", window.location.href).href;
+      try {
+        await navigator.clipboard.writeText(target);
+        showToast("Copied permanent epg.xml.gz URL");
+      } catch {
+        showToast("Copy failed — copy URL shown above");
+      }
+    });
+  }
 
   document.getElementById("sync-now-btn").addEventListener("click", async () => {
     if (appState.syncing) return;
@@ -1580,7 +1628,11 @@ function toggleCatalogChannel(item) {
 }
 
 function buildCustomM3U(pl) {
-  const lines = ["#EXTM3U"];
+  const epgURL = appState.status?.epg?.url || "";
+  const header = epgURL && isSafeHTTPorHTTPS(epgURL)
+    ? `#EXTM3U x-tvg-url="${epgURL}" url-tvg="${epgURL}"`
+    : "#EXTM3U";
+  const lines = [header];
   const catalogByKey = new Map(appState.catalog.map(it => [catalogEntryKey(it), it]));
   (pl.channels || []).forEach(ref => {
     if (!ref.fallback_url || !isSafeHTTPorHTTPS(ref.fallback_url)) return;
