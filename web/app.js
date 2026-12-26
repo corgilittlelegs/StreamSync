@@ -1180,7 +1180,8 @@ async function loadCatalog() {
   appState.catalogError = "";
   renderBuilderCatalog();
   try {
-    const res = await fetch("data/catalog.json", { cache: "default" });
+    const ver = appState.status?.updated_at ? `?v=${encodeURIComponent(appState.status.updated_at)}` : "";
+    const res = await fetch(`data/catalog.json${ver}`, { cache: "no-cache" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     appState.catalog = Array.isArray(data.items) ? data.items : [];
