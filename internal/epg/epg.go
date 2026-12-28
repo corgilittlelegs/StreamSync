@@ -233,13 +233,51 @@ func BuildPlan(now time.Time, active []ActiveChannel, guides []GuideEntry, cfg c
 		})
 	}
 
-	// Build greedy site order prioritizing preferred sites that cover remaining uncovered channels.
+	// Build site order: honor preferred_sites order first (for reliability/days),
+	// then fill remaining uncovered channels greedily by coverage up to MaxSites.
 	uncovered := make(map[int]struct{}, len(planned))
 	for i := range planned {
 		uncovered[i] = struct{}{}
 	}
 	var siteOrder []string
 	usedSites := make(map[string]struct{})
+	markCovered := func(site string) {
+		usedSites[site] = struct{}{}
+		siteOrder = append(siteOrder, site)
+		for idx := range uncovered {
+			for _, c := range planned[idx].Candidates {
+				if c.Site == site {
+					delete(uncovered, idx)
+					break
+				}
+			}
+		}
+	}
+
+	for _, site := range cfg.PreferredSites {
+		if len(siteOrder) >= cfg.MaxSites || len(uncovered) == 0 {
+			break
+		}
+		if siteHits[site] == 0 {
+			continue
+		}
+		coversAny := false
+		for idx := range uncovered {
+			for _, c := range planned[idx].Candidates {
+				if c.Site == site {
+					coversAny = true
+					break
+				}
+			}
+			if coversAny {
+				break
+			}
+		}
+		if coversAny {
+			markCovered(site)
+		}
+	}
+
 	for len(uncovered) > 0 && len(siteOrder) < cfg.MaxSites {
 		cov := make(map[string]int)
 		for idx := range uncovered {
@@ -255,22 +293,9 @@ func BuildPlan(now time.Time, active []ActiveChannel, guides []GuideEntry, cfg c
 		bestSite := ""
 		bestScore := -1
 		for site, cnt := range cov {
-			// Give preferred sites a slight edge only when comparing equal or substantial coverage.
 			better := false
-			if bestSite == "" {
+			if bestSite == "" || cnt > bestScore || (cnt == bestScore && site < bestSite) {
 				better = true
-			} else if cnt > bestScore {
-				better = true
-			} else if cnt == bestScore {
-				ri, oki := prefRank[site]
-				rj, okj := prefRank[bestSite]
-				if oki && !okj {
-					better = true
-				} else if oki && okj && ri < rj {
-					better = true
-				} else if !oki && !okj && site < bestSite {
-					better = true
-				}
 			}
 			if better {
 				bestSite = site
@@ -280,16 +305,7 @@ func BuildPlan(now time.Time, active []ActiveChannel, guides []GuideEntry, cfg c
 		if bestSite == "" {
 			break
 		}
-		usedSites[bestSite] = struct{}{}
-		siteOrder = append(siteOrder, bestSite)
-		for idx := range uncovered {
-			for _, c := range planned[idx].Candidates {
-				if c.Site == bestSite {
-					delete(uncovered, idx)
-					break
-				}
-			}
-		}
+		markCovered(bestSite)
 	}
 
 	// Also append remaining backup sites up to MaxSites (ordered by total hits)

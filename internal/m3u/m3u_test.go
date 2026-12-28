@@ -90,3 +90,43 @@ func TestFormatSanitizesNewlines(t *testing.T) {
 		t.Errorf("expected 4 M3U lines, got %d:\n%s", len(lines), out)
 	}
 }
+
+func TestFormatOmitsCommaUserAgentFromExtInf(t *testing.T) {
+	ch := Channel{
+		Name:      "ABP Sanjha (576p)",
+		URL:       "https://cdn.example.com/abp.m3u8",
+		Group:     "Punjabi - News",
+		UserAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36",
+		Referrer:  "https://example.com/watch",
+	}
+	out := FormatM3U([]Channel{ch}, nil, "extvlcopt")
+	extinf := strings.Split(out, "\n")[1]
+	if strings.Contains(extinf, "http-user-agent=") || strings.Contains(extinf, "http-referrer=") {
+		t.Fatalf("expected #EXTINF to omit UA/Referrer attributes to avoid VLC comma parsing bug:\n%s", extinf)
+	}
+	if strings.Count(extinf, ",") != 1 {
+		t.Fatalf("expected exactly one comma in #EXTINF line, got %d:\n%s", strings.Count(extinf, ","), extinf)
+	}
+	if !strings.Contains(out, "#EXTVLCOPT:http-user-agent="+ch.UserAgent) {
+		t.Fatalf("expected #EXTVLCOPT UA preserved:\n%s", out)
+	}
+	if !strings.Contains(out, "#EXTVLCOPT:http-referrer="+ch.Referrer) {
+		t.Fatalf("expected #EXTVLCOPT Referrer preserved:\n%s", out)
+	}
+}
+
+func TestSortChannelsAlphabeticalWithinLanguage(t *testing.T) {
+	chs := []Channel{
+		{Name: "Zeta", Priority: 1, Category: "Comedy"},
+		{Name: "Alpha", Priority: 1, Category: "News"},
+		{Name: "Beta", Priority: 2, Category: "Entertainment"},
+		{Name: "Aardvark", Priority: 2, Category: "Sports"},
+	}
+	SortChannels(chs)
+	want := []string{"Alpha", "Zeta", "Aardvark", "Beta"}
+	for i, name := range want {
+		if chs[i].Name != name {
+			t.Fatalf("index %d: got %q, want %q (full: %+v)", i, chs[i].Name, name, chs)
+		}
+	}
+}

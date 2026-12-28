@@ -40,9 +40,9 @@ func DefaultEPGConfig() EPGConfig {
 		MaxFallbackBytes: 50 * 1024 * 1024,
 		GuidesURL:        DefaultGuidesURL,
 		PreferredSites: []string{
-			"tataplay.com",
 			"dishtv.in",
 			"airtelxstream.in",
+			"tataplay.com",
 			"zee5.com",
 			"i.mjh.nz",
 			"mytelly.co.uk",

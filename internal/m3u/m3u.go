@@ -230,18 +230,18 @@ func NormalizeAndMerge(sourceLists []SourceBatch, blocklist []string) ([]Channel
 	return merged, epgURLs
 }
 
-// SortChannels sorts by source priority ASC, category ASC, then channel name ASC.
+// SortChannels sorts by source priority ASC (language), then channel name ASC (A-Z).
 func SortChannels(channels []Channel) {
 	sort.SliceStable(channels, func(i, j int) bool {
 		if channels[i].Priority != channels[j].Priority {
 			return channels[i].Priority < channels[j].Priority
 		}
-		ci := strings.ToLower(channels[i].Category)
-		cj := strings.ToLower(channels[j].Category)
-		if ci != cj {
-			return ci < cj
+		ni := strings.ToLower(channels[i].Name)
+		nj := strings.ToLower(channels[j].Name)
+		if ni != nj {
+			return ni < nj
 		}
-		return strings.ToLower(channels[i].Name) < strings.ToLower(channels[j].Name)
+		return strings.ToLower(channels[i].Category) < strings.ToLower(channels[j].Category)
 	})
 }
 
@@ -281,14 +281,6 @@ func FormatM3U(channels []Channel, epgURLs []string, headerFormat string) string
 		}
 		if ch.Logo != "" {
 			b.WriteString(fmt.Sprintf(` tvg-logo="%s"`, security.SanitizeAttr(ch.Logo)))
-		}
-		if headerFormat != "pipe" {
-			if ch.Referrer != "" {
-				b.WriteString(fmt.Sprintf(` http-referrer="%s"`, security.SanitizeAttr(ch.Referrer)))
-			}
-			if ch.UserAgent != "" {
-				b.WriteString(fmt.Sprintf(` http-user-agent="%s"`, security.SanitizeAttr(ch.UserAgent)))
-			}
 		}
 		b.WriteString(fmt.Sprintf(` group-title="%s"`, security.SanitizeAttr(ch.Group)))
 		b.WriteByte(',')

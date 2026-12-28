@@ -39,10 +39,10 @@ func TestCollectActiveChannelsAndBuildPlan(t *testing.T) {
 	cfg := config.DefaultEPGConfig()
 	plan := BuildPlan(time.Now().UTC(), active, guides, cfg)
 	if plan.MatchedCount != 2 || len(plan.SiteOrder) != 3 {
-		t.Fatalf("unexpected plan (expected tataplay + sky + dishtv backup): matched=%d sites=%v", plan.MatchedCount, plan.SiteOrder)
+		t.Fatalf("unexpected plan (expected dishtv + sky + tataplay backup): matched=%d sites=%v", plan.MatchedCount, plan.SiteOrder)
 	}
-	if plan.SiteOrder[0] != "tataplay.com" || plan.SiteOrder[2] != "dishtv.in" {
-		t.Fatalf("expected tataplay.com first and dishtv.in backup, got %v", plan.SiteOrder)
+	if plan.SiteOrder[0] != "dishtv.in" || plan.SiteOrder[1] != "sky.com" || plan.SiteOrder[2] != "tataplay.com" {
+		t.Fatalf("expected [dishtv.in sky.com tataplay.com], got %v", plan.SiteOrder)
 	}
 }
 
