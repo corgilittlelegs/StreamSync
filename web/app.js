@@ -37,7 +37,7 @@ const appState = {
   category: "All",
   showAll: false,
   expandedKey: null,
-  diagOpen: { dead: true, geo: false, grace: false },
+  diagOpen: { dead: true, geo: false, grace: false, epg: false },
   syncing: false,
 };
 
@@ -544,35 +544,35 @@ function renderDiagnostics() {
   const diags = st?.diagnostics || [];
 
   const epgCard = document.getElementById("epg-health-card");
+  let epgSites = [];
   if (epgCard) {
     const epg = st?.epg;
     if (epg) {
       epgCard.classList.remove("hidden");
+      const matched = epg.matched_channels || 0;
+      const total = epg.total_channels || 0;
+      const missing = Math.max(0, total - matched);
+      const pct = epg.coverage_pct || (total > 0 ? Math.round((matched / total) * 100) : 0);
+      epgSites = Array.isArray(epg.sites) ? epg.sites : [];
+
+      document.getElementById("epg-matched-num").textContent = `${matched} / ${total}`;
       const covPill = document.getElementById("epg-coverage-pill");
-      covPill.textContent = `${epg.coverage_pct || 0}% coverage`;
-      covPill.className = `pill tabular ${(epg.coverage_pct || 0) >= 40 ? "pill-healthy" : "pill-grace"}`;
+      covPill.textContent = `${pct}%`;
+      covPill.className = `pill tabular ${pct >= 40 ? "pill-healthy" : "pill-grace"}`;
 
       const warnPill = document.getElementById("epg-warning-pill");
       warnPill.classList.toggle("hidden", !epg.warning);
       if (epg.warning) warnPill.title = epg.warning;
 
-      document.getElementById("epg-meta-line").textContent =
-        `${epg.matched_channels || 0}/${epg.total_channels || 0} active channels (main + hosted custom) · ${epg.programme_count || 0} programmes · ${formatRelative(epg.updated_at)}`;
-      document.getElementById("epg-url-text").textContent = epg.url || new URL("epg.xml.gz", window.location.href).href;
+      const matchedPct = total > 0 ? (matched / total) * 100 : 0;
+      document.getElementById("epg-bar-matched").style.width = `${matchedPct.toFixed(2)}%`;
+      document.getElementById("epg-bar-missing").style.width = `${Math.max(0, 100 - matchedPct).toFixed(2)}%`;
+      document.getElementById("epg-legend-matched").textContent = `Matched ${matched}`;
+      document.getElementById("epg-legend-missing").textContent = `No guide ${missing}`;
 
-      const sitesRow = document.getElementById("epg-sites-row");
-      sitesRow.replaceChildren();
-      (epg.sites || []).forEach(s => {
-        const cls = s.status === "ok"
-          ? "pill-healthy"
-          : (s.status === "geo_blocked" || s.status === "error" || s.status === "fallback" ? "pill-grace" : "pill-dropped");
-        const label = s.status === "ok"
-          ? `${s.site}: ${s.channels} ch`
-          : `${s.site}: ${s.status}${s.channels ? ` (${s.channels} ch)` : ""}`;
-        const pill = el("span", `pill mono ${cls}`, label);
-        if (s.detail) pill.title = s.detail;
-        sitesRow.appendChild(pill);
-      });
+      const progs = Number(epg.programme_count || 0).toLocaleString();
+      document.getElementById("epg-meta-line").textContent = `${progs} programmes · Updated ${formatRelative(epg.updated_at)}`;
+      document.getElementById("epg-url-text").textContent = epg.url || new URL("epg.xml.gz", window.location.href).href;
     } else {
       epgCard.classList.add("hidden");
     }
@@ -597,11 +597,26 @@ function renderDiagnostics() {
     fail_count: c.fail_count || 1,
   }));
 
+  const epgRows = epgSites.map(s => {
+    const detailParts = [];
+    if (s.channels) detailParts.push(`${s.channels} ch`);
+    if (s.programs) detailParts.push(`${Number(s.programs).toLocaleString()} programmes`);
+    if (s.detail) detailParts.push(s.detail);
+    return {
+      name: s.site,
+      detail: detailParts.join(" · ") || "—",
+      status: s.status || "skipped",
+    };
+  });
+
   const groups = [
     { key: "dead", title: "Dead / Timeout", pillClass: "pill-dropped", items: deadItems, emptyMsg: "No dead or timed-out streams." },
     { key: "geo", title: "Geo-Blocked (Cloud Runner)", pillClass: "pill-dropped", items: geoItems, emptyMsg: "No geo-blocked streams detected." },
     { key: "grace", title: "Grace Window (Retrying)", pillClass: "pill-grace", items: graceItems, emptyMsg: "No channels currently in grace window." },
   ];
+  if (epgRows.length) {
+    groups.push({ key: "epg", title: "EPG Guide Sources", pillClass: "pill-dropped", items: epgRows, isEPG: true, emptyMsg: "No EPG guide sites reported." });
+  }
 
   const container = document.getElementById("diag-groups");
   container.replaceChildren();
@@ -634,14 +649,22 @@ function renderDiagnostics() {
         grp.items.forEach(item => {
           const row = el("div", "diag-row");
           const info = el("div", "diag-info");
-          info.appendChild(el("div", "diag-name", item.name));
-          const subText = [item.group || item.language, item.detail, item.fail_count ? `${item.fail_count}x` : ""]
-            .filter(Boolean)
-            .join(" · ");
-          info.appendChild(el("div", "diag-detail", subText));
-
-          const badge = el("span", `pill mono ${grp.pillClass}`, formatReasonBadge(item.reason));
-          row.append(info, badge);
+          info.appendChild(el("div", `diag-name${grp.isEPG ? " mono" : ""}`, item.name));
+          if (grp.isEPG) {
+            info.appendChild(el("div", "diag-detail tabular", item.detail));
+            const pillCls = item.status === "ok"
+              ? "pill-healthy"
+              : (item.status === "fallback" || item.status === "geo_blocked" || item.status === "error" ? "pill-grace" : "pill-dropped");
+            const pillLabel = item.status === "ok" ? "Active" : (item.status === "fallback" ? "Fallback" : (item.status === "geo_blocked" ? "Geo-blocked" : (item.status === "error" ? "Error" : "Skipped")));
+            row.append(info, el("span", `pill ${pillCls}`, pillLabel));
+          } else {
+            const subText = [item.group || item.language, item.detail, item.fail_count ? `${item.fail_count}x` : ""]
+              .filter(Boolean)
+              .join(" · ");
+            info.appendChild(el("div", "diag-detail", subText));
+            const badge = el("span", `pill mono ${grp.pillClass}`, formatReasonBadge(item.reason));
+            row.append(info, badge);
+          }
           frag.appendChild(row);
         });
         list.appendChild(frag);

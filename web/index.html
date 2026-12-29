@@ -163,10 +163,10 @@
               </div>
               <p class="subcopy">Search the global catalog without probing it. Only lists toggled <strong>Host on Pages</strong> are verified and published as separate URLs.</p>
             </div>
-            <div class="row-gap">
-              <button id="builder-new-list-btn" type="button" class="btn btn-secondary">+ New List</button>
-              <button id="builder-save-sync-btn" type="button" class="btn btn-primary" disabled>Save &amp; Sync</button>
-            </div>
+              <div class="builder-top-actions row-gap">
+                <button id="builder-new-list-btn" type="button" class="btn btn-secondary">+ New List</button>
+                <button id="builder-save-sync-btn" type="button" class="btn btn-primary" disabled>Save &amp; Sync</button>
+              </div>
           </div>
 
           <div id="builder-playlist-strip" class="builder-playlist-strip" role="group" aria-label="Saved custom playlists"></div>
@@ -215,7 +215,7 @@
                 <input id="builder-search" class="input search-input" type="search" placeholder="Search name, alt name, country, or tvg-id…" autocomplete="off" />
                 <span id="builder-match-count" class="search-count tabular hidden"></span>
               </div>
-              <div class="filter-controls">
+              <div class="builder-filters">
                 <select id="builder-country-filter" class="select" aria-label="Country filter">
                   <option value="All">All Countries</option>
                 </select>
@@ -225,7 +225,7 @@
                 <select id="builder-category-filter" class="select" aria-label="Category filter">
                   <option value="All">All Categories</option>
                 </select>
-                <label class="checkbox-label">
+                <label class="checkbox-label builder-hide-check">
                   <input id="builder-hide-not247" type="checkbox" checked />
                   Hide [Not 24/7]
                 </label>
@@ -286,22 +286,43 @@
           </div>
         </div>
 
-        <div id="epg-health-card" class="card stack-sm hidden">
-          <div class="builder-top-head">
-            <div class="stack-xs">
-              <div class="row-gap">
-                <span class="card-title">EPG Guide Health</span>
-                <span id="epg-coverage-pill" class="pill pill-healthy tabular">0%</span>
+        <div id="epg-health-card" class="card epg-card hidden" aria-label="EPG guide health">
+          <div class="epg-card-layout">
+            <div class="epg-card-main">
+              <div class="epg-title-row">
+                <span class="eyebrow">EPG Guide</span>
                 <span id="epg-warning-pill" class="pill pill-grace hidden">Cached Fallback</span>
               </div>
-              <p id="epg-meta-line" class="subcopy tabular">Waiting for EPG sync…</p>
+              <div class="hero-row">
+                <span id="epg-matched-num" class="hero-num epg-hero-num tabular">0 / 0</span>
+                <span id="epg-coverage-pill" class="pill pill-healthy tabular">0%</span>
+              </div>
+              <div class="bar-wrap">
+                <div class="health-bar" role="img" aria-label="EPG coverage breakdown">
+                  <div id="epg-bar-matched" class="bar-seg seg-healthy"></div>
+                  <div id="epg-bar-missing" class="bar-seg seg-dropped"></div>
+                </div>
+                <div class="bar-legend tabular">
+                  <span class="legend-item"><span class="dot-sm dot-healthy"></span><span id="epg-legend-matched">Matched 0</span></span>
+                  <span class="legend-item"><span class="dot-sm dot-dropped"></span><span id="epg-legend-missing">No guide 0</span></span>
+                  <span id="epg-meta-line" class="epg-meta-inline">Waiting for EPG sync…</span>
+                </div>
+              </div>
             </div>
-            <div class="url-bar epg-url-bar">
-              <span id="epg-url-text" class="mono url-text">epg.xml.gz</span>
-              <button id="copy-epg-url-btn" type="button" class="btn btn-secondary">Copy EPG</button>
+
+            <div class="epg-url-col">
+              <div class="url-bar epg-url-bar">
+                <div class="url-inner">
+                  <svg class="icon-sm icon-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+                  </svg>
+                  <span id="epg-url-text" class="mono url-text">epg.xml.gz</span>
+                </div>
+                <button id="copy-epg-url-btn" type="button" class="btn btn-secondary">Copy EPG</button>
+              </div>
             </div>
           </div>
-          <div id="epg-sites-row" class="source-health-row"></div>
         </div>
 
         <div id="source-health-row" class="source-health-row"></div>
